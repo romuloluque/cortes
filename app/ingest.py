@@ -26,17 +26,45 @@ def probe(path: Path) -> dict:
             "fps": float(num) / float(den), "duration": float(d["format"]["duration"])}
 
 
-def download(url: str, pdir: Path) -> str:
-    """Baixa até 1080p. Devolve o título."""
-    title = run([config.YTDLP, "--no-warnings", "--print", "%(title)s", "--skip-download", url]).strip()
-    run([config.YTDLP, "-q", "--no-warnings", "--no-playlist",
-         "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b",
-         "--merge-output-format", "mp4", "-o", str(pdir / "source.%(ext)s"), url])
-    src = next(pdir.glob("source.*"))
-    if src.suffix != ".mp4":
+def video_title(url: str) -> str:
+    out = run([config.YTDLP, "--no-warnings", "--no-playlist", "--print", "%(title)s", "--skip-download", url])
+    return out.strip().splitlines()[-1] if out.strip() else url
+
+
+def _stream(cmd, pattern, on_progress):
+    """Roda um comando e chama on_progress(0..1) a cada porcentagem que ele imprimir."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    tail = []
+    for line in p.stdout:
+        tail = (tail + [line])[-30:]
+        m = re.search(pattern, line)
+        if m and on_progress:
+            on_progress(min(1.0, float(m.group(1)) / 100))
+    p.wait()
+    if p.returncode != 0:
+        raise RuntimeError(f"{Path(cmd[0]).name} falhou:\n{''.join(tail)[-2000:]}")
+
+
+def download(url: str, pdir: Path, on_progress=None):
+    """Baixa até 1080p (vídeo e áudio separados; o progresso soma os dois)."""
+    part = {"n": 0, "last": 0.0}
+
+    def prog(x):
+        if x < part["last"] - 0.5:          # começou o 2º arquivo (áudio)
+            part["n"] += 1
+        part["last"] = x
+        if on_progress:
+            on_progress(min(1.0, x * 0.95 if part["n"] == 0 else 0.95 + x * 0.05))
+
+    _stream([config.YTDLP, "--no-warnings", "--no-playlist", "--newline",
+             "--progress-template", "download:PCT %(progress._percent_str)s",
+             "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b",
+             "--merge-output-format", "mp4", "-o", str(pdir / "source.%(ext)s"), url],
+            r"PCT\s+([\d.]+)%", prog)
+    if not (pdir / "source.mp4").exists():
+        src = next(f for f in pdir.glob("source.*") if not f.name.endswith((".part", ".ytdl")))
         run([config.FFMPEG, "-v", "error", "-y", "-i", str(src), "-c", "copy", str(pdir / "source.mp4")])
         src.unlink()
-    return title.splitlines()[-1] if title else url
 
 
 def import_file(path: Path, pdir: Path):
@@ -55,10 +83,11 @@ def extract_audio(pdir: Path):
          "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(pdir / "audio.wav")])
 
 
-def transcribe(pdir: Path, language="pt"):
+def transcribe(pdir: Path, language="pt", on_progress=None):
     """Gera words.json: [{"w": palavra, "s": início, "e": fim}] e segments.json."""
-    run([config.WHISPER_BIN, "-m", str(config.WHISPER_MODEL), "-f", str(pdir / "audio.wav"),
-         "-l", language, "-ojf", "-of", str(pdir / "whisper"), "-t", "8", "-np"])
+    _stream([config.WHISPER_BIN, "-m", str(config.WHISPER_MODEL), "-f", str(pdir / "audio.wav"),
+             "-l", language, "-ojf", "-of", str(pdir / "whisper"), "-t", "8", "-np", "-pp"],
+            r"progress\s*=\s*(\d+)%", on_progress)
     return parse_whisper(pdir)
 
 

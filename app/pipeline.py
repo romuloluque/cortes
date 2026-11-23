@@ -40,6 +40,12 @@ def step(p, name, progress=None):
     save(p)
 
 
+def throttle(p, name, x):
+    """Atualiza o progresso no máximo a cada 1%."""
+    if abs(x - p.get("progress", 0)) >= 0.01 or x >= 1:
+        step(p, name, round(x, 3))
+
+
 def clip_words(words, start, end, fixes=None):
     out = []
     for i, w in enumerate(words):
@@ -55,20 +61,24 @@ def process(pid):
     d = pdir(pid)
     try:
         if not (d / "source.mp4").exists():
-            step(p, "baixando o vídeo", 0.02)
+            step(p, "baixando o vídeo", 0.0)
             if p["source"].startswith("http"):
-                p["title"] = ingest.download(p["source"], d)
+                if p["title"] == p["source"]:
+                    p["title"] = ingest.video_title(p["source"])
+                    save(p)
+                ingest.download(p["source"], d, lambda x: throttle(p, "baixando o vídeo", x))
             else:
                 ingest.import_file(Path(p["source"]), d)
         p["meta"] = ingest.probe(d / "source.mp4")
         if not (d / "words.json").exists():
-            step(p, "transcrevendo o áudio", 0.15)
+            step(p, "transcrevendo o áudio", 0.0)
             ingest.extract_audio(d)
-            ingest.transcribe(d, p["opts"].get("language", "pt"))
+            ingest.transcribe(d, p["opts"].get("language", "pt"),
+                              lambda x: throttle(p, "transcrevendo o áudio", x))
         words = json.loads((d / "words.json").read_text())
         segments = json.loads((d / "segments.json").read_text())
 
-        step(p, "a IA está escolhendo os melhores trechos", 0.6)
+        step(p, "a IA está escolhendo os melhores trechos", 0.5)
         o = p["opts"]
         clips = ai.select_clips(segments, p["meta"]["duration"], n=int(o.get("count", 10)),
                                 min_s=int(o.get("min_s", 25)), max_s=int(o.get("max_s", 75)),
@@ -85,7 +95,7 @@ def process(pid):
                         "style": o.get("style", "classico"), "layout": "auto", "show_title": False,
                         "fixes": {}, "status": "sugerido", "file": None})
 
-        step(p, "revisando as legendas", 0.8)
+        step(p, "revisando as legendas", 0.9)
         try:
             cw = {c["id"]: [w["w"] for w in clip_words(words, c["start"], c["end"])] for c in out}
             idx = {c["id"]: [w["i"] for w in clip_words(words, c["start"], c["end"])] for c in out}
