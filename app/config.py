@@ -1,7 +1,8 @@
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data" / "projects"
+DATA = Path(os.environ.get("CORTES_DATA", ROOT / "data" / "projects"))
 MODELS = ROOT / "models"
 FONTS = ROOT / "assets" / "fonts"
 WEB = ROOT / "web"

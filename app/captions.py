@@ -16,7 +16,7 @@ STYLES = {
     "impacto":  {"font": "Anton.ttf", "var": None, "size": 110, "fill": (255, 255, 255),
                  "active": (60, 230, 255), "stroke": 10, "upper": True, "box": None, "max_words": 2},
     "limpo":    {"font": "Poppins-ExtraBold.ttf", "var": None, "size": 70, "fill": (255, 255, 255),
-                 "active": (255, 255, 255), "stroke": 0, "upper": False, "box": (0, 0, 0), "max_words": 5,
+                 "active": (255, 214, 10), "stroke": 0, "upper": False, "box": (0, 0, 0), "max_words": 5,
                  "shadow": True},
 }
 

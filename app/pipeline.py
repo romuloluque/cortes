@@ -1,5 +1,6 @@
 """Orquestra um projeto: entrada → transcrição → escolha dos cortes → renderização."""
 import json
+import threading
 import time
 import uuid
 
@@ -7,6 +8,9 @@ import numpy as np
 from pathlib import Path
 
 from . import ai, config, ingest, reframe, render
+
+
+LOCK = threading.RLock()          # protege project.json (servidor e worker gravam nele)
 
 
 def pdir(pid) -> Path:
@@ -19,9 +23,10 @@ def load(pid) -> dict:
 
 def save(p: dict):
     p["updated"] = time.time()
-    tmp = pdir(p["id"]) / "project.json.tmp"
-    tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1))
-    tmp.replace(pdir(p["id"]) / "project.json")
+    with LOCK:
+        tmp = pdir(p["id"]) / "project.json.tmp"
+        tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1))
+        tmp.replace(pdir(p["id"]) / "project.json")
 
 
 def create(source: str, opts: dict) -> dict:
@@ -34,6 +39,8 @@ def create(source: str, opts: dict) -> dict:
 
 
 def step(p, name, progress=None):
+    if p.get("step") != name:
+        p["step_started"] = time.time()
     p["status"], p["step"] = "processando", name
     if progress is not None:
         p["progress"] = progress
@@ -129,11 +136,12 @@ def render_clip(pid, cid, on_progress=None):
     (d / "renders").mkdir(exist_ok=True)
 
     def setc(**kw):
-        q = load(pid)
-        for x in q["clips"]:
-            if x["id"] == cid:
-                x.update(kw)
-        save(q)
+        with LOCK:
+            q = load(pid)
+            for x in q["clips"]:
+                if x["id"] == cid:
+                    x.update(kw)
+            save(q)
 
     try:
         setc(status="analisando", progress=0)
@@ -160,7 +168,8 @@ def render_clip(pid, cid, on_progress=None):
                       out, style=c.get("style", "classico"),
                       title=c["title"] if c.get("show_title") else None, progress=prog)
         old = c.get("file")
-        setc(status="renderizado", progress=1, file=out.name, rendered_at=time.time())
+        setc(status="renderizado", progress=1, file=out.name, rendered_at=time.time(),
+             rendered_range=[c["start"], c["end"]])
         if old and (d / "renders" / old).exists():
             (d / "renders" / old).unlink()
     except Exception as ex:

@@ -4,322 +4,849 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cortes</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23FFD60A'/><path d='M11 9l12 7-12 7z' fill='%23111'/></svg>">
 <style>
-:root{--bg:#0d0e11;--panel:#16181d;--panel2:#1d2027;--line:#2a2e37;--text:#eceef2;--mute:#9097a3;--acc:#ffde00;--acc2:#3ddc84;--bad:#ff5d5d;--r:14px}
+:root{
+  --bg:#0a0b0e;--side:#0e1014;--s1:#14161b;--s2:#1b1e25;--s3:#232731;--line:#262a33;--line2:#323743;
+  --text:#f2f4f7;--mute:#8d95a3;--mute2:#5f6673;
+  --acc:#ffd60a;--acc-ink:#141100;--good:#34d399;--warn:#fbbf24;--bad:#f87171;--blue:#60a5fa;
+  --r:14px;--r2:20px;
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:14.5px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
-button{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 13px;cursor:pointer}
-button:hover{border-color:#454b57}
-button.pri{background:var(--acc);color:#111;border-color:var(--acc);font-weight:700}
-button.sm{padding:4px 9px;font-size:13px;border-radius:8px}
-button:disabled{opacity:.45;cursor:default}
-input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 11px;outline:none}
-input:focus,select:focus,textarea:focus{border-color:var(--acc)}
-.app{display:grid;grid-template-columns:280px 1fr;min-height:100vh}
-aside{border-right:1px solid var(--line);padding:18px 14px;background:#101216;position:sticky;top:0;height:100vh;overflow:auto}
-.logo{font-weight:900;font-size:22px;letter-spacing:-.5px;margin:2px 6px 16px}.logo b{color:var(--acc)}
-.plist .it{padding:10px;border-radius:10px;cursor:pointer;margin-bottom:4px}
-.plist .it:hover{background:var(--panel)}.plist .it.on{background:var(--panel2)}
-.plist .t{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.plist .s{font-size:12px;color:var(--mute);margin-top:2px}
-main{padding:24px 28px;max-width:1400px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px}
-.new .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.new input[type=text]{flex:1;min-width:260px}
-.drop{border:2px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--mute);margin-top:10px;cursor:pointer}
-.drop.over{border-color:var(--acc);color:var(--text)}
-.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
-.opts label{font-size:12px;color:var(--mute);display:flex;flex-direction:column;gap:4px}
-textarea{width:100%;resize:vertical;min-height:44px}
-h1{font-size:22px;margin:0 0 4px;letter-spacing:-.3px}
-.sub{color:var(--mute);font-size:13px}
-.bar{height:6px;background:var(--panel2);border-radius:9px;overflow:hidden;margin-top:10px}
-.bar>i{display:block;height:100%;background:var(--acc);transition:width .4s}
-.tools{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
-.clip{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column}
-.vid{background:#000;position:relative;aspect-ratio:16/9}
-.vid.vert{aspect-ratio:9/16;max-height:560px;margin:0 auto;width:100%}
-.vid video{width:100%;height:100%;display:block;object-fit:contain}
-.score{position:absolute;top:10px;left:10px;font-weight:900;font-size:15px;padding:4px 10px;border-radius:9px;background:#000c;z-index:2}
-.score.hi{color:var(--acc2)}.score.md{color:var(--acc)}.score.lo{color:#ff9f43}
-.badge{position:absolute;top:10px;right:10px;font-size:12px;padding:4px 9px;border-radius:9px;background:#000c;z-index:2}
-.body{padding:14px;display:flex;flex-direction:column;gap:10px;flex:1}
-.ttl{font-weight:800;font-size:16px;line-height:1.25;border:1px solid transparent;border-radius:8px;padding:2px 4px;margin:-3px -5px}
-.ttl:focus{border-color:var(--line);outline:none}
-.hook{font-size:13px;color:#cfd3da;font-style:italic}
-.why{font-size:12.5px;color:var(--mute)}
-.tc{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;font-variant-numeric:tabular-nums}
-.tc b{min-width:54px;text-align:center}
-.ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.ctl select{width:100%;padding:7px 9px;font-size:13px}
-.chk{font-size:13px;display:flex;gap:6px;align-items:center;color:var(--mute)}
-.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto}
-.prog{font-size:12px;color:var(--acc)}
-.err{color:var(--bad);font-size:13px;white-space:pre-wrap}
-.empty{color:var(--mute);text-align:center;padding:60px 0}
-.modal{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;z-index:10;padding:20px}
-.modal.on{display:flex}
-.modal .card{max-width:760px;width:100%;max-height:85vh;overflow:auto}
-.words{display:flex;flex-wrap:wrap;gap:5px;margin:14px 0}
-.words input{padding:4px 7px;font-size:14px;border-radius:7px;width:auto}
-.words input.ch{border-color:var(--acc);color:var(--acc)}
-.tabs{display:flex;gap:6px}
-.tabs button.on{border-color:var(--acc)}
-@media (max-width:820px){.app{grid-template-columns:1fr}aside{position:static;height:auto}}
+a{color:inherit}
+::selection{background:#ffd60a55}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2a2e37;border-radius:9px;border:2px solid transparent;background-clip:padding-box}
+
+/* botões */
+.btn{display:inline-flex;align-items:center;gap:7px;background:var(--s2);border:1px solid var(--line);border-radius:11px;padding:8px 14px;cursor:pointer;font-weight:550;white-space:nowrap;transition:background .15s,border-color .15s,transform .1s;text-decoration:none}
+.btn:hover{background:var(--s3);border-color:var(--line2)}
+.btn:active{transform:scale(.97)}
+.btn.pri{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
+.btn.pri:hover{background:#ffe04a}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--mute)}
+.btn.ghost:hover{background:var(--s2);color:var(--text)}
+.btn.sm{padding:5px 10px;font-size:13px;border-radius:9px}
+.btn.icon{padding:7px;border-radius:10px}
+.btn:disabled{opacity:.4;pointer-events:none}
+.btn svg{width:16px;height:16px;flex:none}
+kbd{font:11px ui-monospace,SFMono-Regular,monospace;background:var(--s3);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:1px 5px;color:var(--mute)}
+
+input[type=text],input[type=number],textarea,select{background:var(--s1);border:1px solid var(--line);border-radius:11px;padding:9px 12px;outline:none;transition:border-color .15s,box-shadow .15s}
+input:focus,textarea:focus,select:focus{border-color:var(--acc);box-shadow:0 0 0 3px #ffd60a22}
+textarea{resize:vertical;width:100%}
+
+/* layout */
+.app{display:grid;grid-template-columns:268px 1fr;height:100vh}
+aside{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.brand{display:flex;align-items:center;gap:10px;padding:18px 18px 14px;font-weight:800;font-size:19px;letter-spacing:-.4px}
+.brand i{width:28px;height:28px;border-radius:8px;background:var(--acc);display:grid;place-items:center}
+.brand i svg{width:13px;height:13px}
+.newbtn{margin:0 14px 12px}
+.newbtn .btn{width:100%;justify-content:center;padding:10px}
+.plist{flex:1;overflow:auto;padding:4px 10px 16px}
+.plabel{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--mute2);padding:10px 8px 6px}
+.pit{display:flex;gap:10px;padding:8px;border-radius:12px;cursor:pointer;align-items:center;transition:background .12s}
+.pit:hover{background:var(--s1)}
+.pit.on{background:var(--s2)}
+.pit .th{width:64px;height:36px;border-radius:7px;background:var(--s3) center/cover;flex:none;position:relative;overflow:hidden}
+.pit .t{font-size:13.5px;font-weight:600;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.pit .s{font-size:12px;color:var(--mute);margin-top:2px;display:flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--mute2);flex:none}
+.dot.run{background:var(--acc);animation:pulse 1.2s infinite}
+.dot.ok{background:var(--good)}.dot.err{background:var(--bad)}
+@keyframes pulse{50%{opacity:.35}}
+.mini{position:absolute;left:0;bottom:0;height:3px;background:var(--acc)}
+main{overflow:auto;min-height:0;position:relative}
+.wrap{max-width:1320px;margin:0 auto;padding:28px 32px 60px}
+
+/* home */
+.hero{max-width:760px;margin:9vh auto 0;text-align:center}
+.hero h1{font-size:40px;line-height:1.08;letter-spacing:-1.2px;margin:0 0 10px;font-weight:800}
+.hero h1 em{font-style:normal;color:var(--acc)}
+.hero p{color:var(--mute);font-size:16px;margin:0 0 28px}
+.inbox{display:flex;gap:8px;background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:8px;transition:border-color .15s,box-shadow .15s}
+.inbox:focus-within{border-color:var(--acc);box-shadow:0 0 0 4px #ffd60a1c}
+.inbox input{flex:1;border:0;background:transparent;font-size:16px;padding:10px 12px;box-shadow:none!important}
+.inbox .btn{padding:11px 18px;border-radius:12px;font-size:15px}
+.or{display:flex;align-items:center;gap:12px;color:var(--mute2);font-size:13px;margin:16px 0}
+.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.filebtn{display:flex;align-items:center;justify-content:center;gap:10px;border:1.5px dashed var(--line2);border-radius:16px;padding:18px;color:var(--mute);cursor:pointer;transition:all .15s}
+.filebtn:hover{border-color:var(--acc);color:var(--text);background:#ffd60a08}
+.filebtn svg{width:20px;height:20px}
+.filebtn.has{border-style:solid;border-color:var(--acc);color:var(--text)}
+.optsum{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:22px}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--s1);border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:13px;color:var(--mute);cursor:pointer;transition:all .15s}
+.chip:hover{border-color:var(--line2);color:var(--text)}
+.chip b{color:var(--text);font-weight:600}
+.chip svg{width:14px;height:14px}
+.panel{background:var(--s1);border:1px solid var(--line);border-radius:var(--r2);padding:20px;margin-top:14px;text-align:left;display:none}
+.panel.on{display:block;animation:rise .25s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+.fgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.field{display:flex;flex-direction:column;gap:6px;font-size:12.5px;color:var(--mute);font-weight:550}
+.field input{width:100%}
+.field.wide{grid-column:span 2}
+.field.full{grid-column:1/-1}
+.hint{font-size:12px;color:var(--mute2);font-weight:400}
+.switch{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13.5px;color:var(--text);font-weight:500;user-select:none}
+.switch input{display:none}
+.switch i{width:36px;height:21px;border-radius:99px;background:var(--s3);position:relative;transition:background .2s;flex:none}
+.switch i:after{content:"";position:absolute;left:3px;top:3px;width:15px;height:15px;border-radius:50%;background:#fff;transition:transform .2s var(--ease)}
+.switch input:checked+i{background:var(--acc)}
+.switch input:checked+i:after{transform:translateX(15px);background:#111}
+
+.styles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.sty{border:2px solid var(--line);border-radius:12px;overflow:hidden;cursor:pointer;background:var(--s2);transition:border-color .15s,transform .1s}
+.sty:hover{border-color:var(--line2)}
+.sty.on{border-color:var(--acc)}
+.sty img{display:block;width:100%;aspect-ratio:540/150;object-fit:cover}
+.sty .none{aspect-ratio:540/150;display:grid;place-items:center;color:var(--mute);font-size:13px}
+.sty span{display:block;font-size:12.5px;padding:6px 9px;font-weight:600}
+.examples{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.examples .chip{font-size:12px;padding:4px 10px}
+
+.dropzone{position:fixed;inset:0;background:#0a0b0ee6;z-index:50;display:none;align-items:center;justify-content:center;pointer-events:none}
+.dropzone.on{display:flex}
+.dropzone div{border:2.5px dashed var(--acc);border-radius:28px;padding:60px 90px;font-size:22px;font-weight:700;color:var(--acc)}
+
+/* processando */
+.proc{max-width:640px;margin:8vh auto 0}
+.proc h1{font-size:26px;letter-spacing:-.5px;margin:0 0 6px;line-height:1.2}
+.steps{margin-top:26px;background:var(--s1);border:1px solid var(--line);border-radius:var(--r2);padding:8px}
+.stp{display:flex;gap:14px;align-items:center;padding:14px 14px;border-radius:13px}
+.stp.cur{background:var(--s2)}
+.stp .ic{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;border:2px solid var(--line2);color:var(--mute2);flex:none;font-weight:700;font-size:13px}
+.stp.done .ic{background:var(--good);border-color:var(--good);color:#04130c}
+.stp.cur .ic{border-color:var(--acc);color:var(--acc)}
+.stp .ic svg{width:15px;height:15px}
+.stp .nm{font-weight:600}
+.stp:not(.cur):not(.done) .nm{color:var(--mute)}
+.stp .det{font-size:12.5px;color:var(--mute);margin-top:1px}
+.stp .bar{height:5px;border-radius:9px;background:var(--s3);overflow:hidden;margin-top:8px}
+.stp .bar i{display:block;height:100%;background:var(--acc);border-radius:9px;transition:width .5s var(--ease)}
+.stp .bar.ind i{width:35%!important;animation:ind 1.3s infinite var(--ease)}
+@keyframes ind{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+.spin{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rot .8s linear infinite;display:inline-block}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* projeto */
+.phead{display:flex;gap:20px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.phead h1{font-size:26px;letter-spacing:-.6px;margin:0;line-height:1.2;max-width:800px}
+.meta{color:var(--mute);font-size:13px;margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.meta .sep{color:var(--mute2)}
+.pacts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.rbar{margin:20px 0 0;background:var(--s1);border:1px solid var(--line);border-radius:14px;padding:12px 16px;display:flex;align-items:center;gap:14px;font-size:13.5px}
+.rbar .bar{flex:1;height:6px;border-radius:9px;background:var(--s3);overflow:hidden}
+.rbar .bar i{display:block;height:100%;background:var(--acc);transition:width .5s var(--ease)}
+.toolbar{display:flex;align-items:center;gap:10px;margin:22px 0 14px;flex-wrap:wrap}
+.toolbar .cnt{font-weight:700;font-size:15px}
+.seg{display:inline-flex;background:var(--s1);border:1px solid var(--line);border-radius:11px;padding:3px;gap:2px}
+.seg button{background:transparent;border:0;border-radius:8px;padding:5px 11px;font-size:13px;color:var(--mute);cursor:pointer;font-weight:550}
+.seg button.on{background:var(--s3);color:var(--text)}
+.seg button:disabled{opacity:.4;cursor:default}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:18px}
+.card{cursor:pointer;border-radius:var(--r);transition:transform .2s var(--ease)}
+.card:hover{transform:translateY(-3px)}
+.card .vb{position:relative;aspect-ratio:9/16;border-radius:var(--r);overflow:hidden;background:var(--s2) center/cover;box-shadow:0 1px 0 #ffffff0a inset,0 10px 30px -12px #000}
+.card .vb video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s}
+.card .vb video.on{opacity:1}
+.card .vb:after{content:"";position:absolute;inset:0;border-radius:var(--r);box-shadow:0 0 0 2px var(--acc) inset;opacity:0;transition:opacity .15s;pointer-events:none}
+.card:hover .vb:after{opacity:1}
+.sc{position:absolute;top:9px;left:9px;font-weight:800;font-size:13px;padding:3px 8px;border-radius:8px;background:#000000b0;backdrop-filter:blur(6px);display:flex;align-items:center;gap:4px;z-index:2}
+.sc.hi{color:var(--good)}.sc.md{color:var(--acc)}.sc.lo{color:#fb923c}
+.du{position:absolute;bottom:9px;right:9px;font-size:12px;font-weight:600;padding:2px 7px;border-radius:7px;background:#000000b0;backdrop-filter:blur(6px);z-index:2;font-variant-numeric:tabular-nums}
+.tag{position:absolute;bottom:9px;left:9px;font-size:11.5px;font-weight:700;padding:3px 8px;border-radius:7px;z-index:2}
+.tag.stale{background:var(--warn);color:#1a1200}
+.tag.err{background:var(--bad);color:#1a0505}
+.tag.todo{background:#000000b0;color:var(--mute);backdrop-filter:blur(6px)}
+.ov{position:absolute;inset:0;background:#000000a8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;z-index:3;font-size:12.5px;color:#ddd;font-weight:600}
+.ring{--p:0;width:54px;height:54px;border-radius:50%;background:conic-gradient(var(--acc) calc(var(--p)*1%),#ffffff22 0);display:grid;place-items:center;position:relative}
+.ring:before{content:"";width:44px;height:44px;border-radius:50%;background:#15161a;position:absolute}
+.ring span{position:relative;font-size:12.5px;font-weight:800;color:#fff}
+.card .ct{font-weight:650;font-size:14px;line-height:1.3;margin-top:10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.card .ch{font-size:12.5px;color:var(--mute);margin-top:3px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.empty{color:var(--mute);text-align:center;padding:80px 0}
+.errbox{background:#f871711a;border:1px solid #f8717155;color:#fecaca;border-radius:14px;padding:14px 16px;font-size:13px;white-space:pre-wrap;max-height:240px;overflow:auto;font-family:ui-monospace,monospace}
+
+/* menu */
+.menu{position:relative}
+.menu .dd{position:absolute;right:0;top:calc(100% + 6px);background:var(--s2);border:1px solid var(--line2);border-radius:13px;padding:5px;min-width:210px;box-shadow:0 20px 50px -10px #000;display:none;z-index:20}
+.menu.on .dd{display:block;animation:rise .15s var(--ease)}
+.dd button,.dd a{display:flex;align-items:center;gap:9px;width:100%;background:none;border:0;padding:8px 10px;border-radius:8px;cursor:pointer;text-align:left;font-size:13.5px;text-decoration:none}
+.dd button:hover,.dd a:hover{background:var(--s3)}
+.dd .danger{color:var(--bad)}
+.dd svg{width:15px;height:15px;color:var(--mute)}
+
+/* editor */
+.ed{position:fixed;inset:0;background:var(--bg);z-index:30;display:none;flex-direction:column}
+.ed.on{display:flex;animation:fade .18s}
+@keyframes fade{from{opacity:0}}
+.edh{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--line)}
+.edh .pos{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.edh .tt{flex:1;font-weight:700;font-size:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.edb{flex:1;display:grid;grid-template-columns:minmax(380px,1fr) 440px;min-height:0}
+.stage{display:flex;flex-direction:column;align-items:center;padding:18px 24px;min-height:0;gap:14px;border-right:1px solid var(--line)}
+.stagetop{display:flex;gap:10px;align-items:center;width:100%;justify-content:center}
+.player{flex:1;min-height:0;width:100%;display:flex;align-items:center;justify-content:center;position:relative}
+.player video{max-width:100%;max-height:100%;border-radius:16px;background:#000;box-shadow:0 20px 60px -20px #000}
+.player.v video{aspect-ratio:9/16;height:100%}
+.player .note{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#1a1500ee;border:1px solid #ffd60a66;color:var(--acc);padding:7px 12px;border-radius:10px;font-size:12.5px;font-weight:600;display:flex;gap:10px;align-items:center;z-index:2;white-space:nowrap}
+.trim{width:100%;max-width:900px}
+.tl{position:relative;height:54px;background:var(--s1);border:1px solid var(--line);border-radius:12px;cursor:pointer;user-select:none;overflow:hidden;touch-action:none}
+.tl .wv{position:absolute;inset:0;display:flex;align-items:center;gap:1px;padding:0 2px;opacity:.5}
+.tl .wv i{flex:1;background:var(--mute2);border-radius:2px;min-height:2px}
+.tl .sel{position:absolute;top:0;bottom:0;background:#ffd60a1f;border:2px solid var(--acc);border-radius:10px;pointer-events:none}
+.tl .hd{position:absolute;top:0;bottom:0;width:14px;cursor:ew-resize;display:grid;place-items:center;z-index:2}
+.tl .hd:before{content:"";width:4px;height:22px;border-radius:3px;background:var(--acc)}
+.tl .ph{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;z-index:3;pointer-events:none;box-shadow:0 0 6px #000}
+.tlinfo{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12.5px;color:var(--mute);font-variant-numeric:tabular-nums;gap:8px;flex-wrap:wrap}
+.tlinfo b{color:var(--text)}
+.side{display:flex;flex-direction:column;min-height:0}
+.tabs{display:flex;gap:4px;padding:12px 16px 0;border-bottom:1px solid var(--line)}
+.tabs button{background:none;border:0;padding:9px 12px;font-weight:600;color:var(--mute);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--text);border-color:var(--acc)}
+.tabc{flex:1;overflow:auto;padding:16px 18px}
+.edf{border-top:1px solid var(--line);padding:12px 18px;display:flex;gap:8px;align-items:center}
+.edf .st{flex:1;font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px;min-width:0}
+.tr{line-height:2.05;font-size:15px}
+.tr{word-spacing:-2px}
+.tr .w{padding:2px 3px;border-radius:5px;cursor:pointer;transition:background .1s;word-spacing:normal}
+.tr .w:hover{background:var(--s3)}
+.tr .w.out{color:var(--mute2)}
+.tr .w.now{background:var(--acc);color:var(--acc-ink)}
+.tr .w.fix{text-decoration:underline;text-decoration-color:var(--acc);text-underline-offset:4px;text-decoration-thickness:2px}
+.tr .w.sel{outline:2px solid var(--blue)}
+.tr .cut{display:inline-block;width:3px;height:20px;background:var(--acc);border-radius:2px;vertical-align:middle;margin:0 3px}
+.tr input{font-size:14px;padding:2px 6px;border-radius:6px;width:auto}
+.pop{position:fixed;background:var(--s2);border:1px solid var(--line2);border-radius:11px;padding:4px;display:none;gap:2px;box-shadow:0 14px 40px -8px #000;z-index:40}
+.pop.on{display:flex}
+.pop button{background:none;border:0;padding:6px 10px;border-radius:7px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.pop button:hover{background:var(--s3)}
+.lays{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.lay{border:2px solid var(--line);border-radius:12px;padding:10px 4px 8px;cursor:pointer;text-align:center;font-size:11.5px;font-weight:600;color:var(--mute);background:var(--s1);transition:all .15s}
+.lay:hover{border-color:var(--line2);color:var(--text)}
+.lay.on{border-color:var(--acc);color:var(--text)}
+.lay svg{width:30px;height:46px;display:block;margin:0 auto 6px}
+.sect{margin-bottom:22px}
+.sect h4{margin:0 0 10px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute2)}
+.info{background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:#cfd3da}
+.info b{color:var(--text)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--s3);border:1px solid var(--line2);padding:10px 16px;border-radius:12px;font-weight:600;font-size:13.5px;opacity:0;transition:all .25s var(--ease);z-index:60;pointer-events:none;box-shadow:0 14px 40px -10px #000}
+.toast.on{opacity:1;transform:translateX(-50%)}
+.modal{position:fixed;inset:0;background:#000000b8;display:none;align-items:center;justify-content:center;z-index:45;padding:20px}
+.modal.on{display:flex;animation:fade .15s}
+.modal .box{background:var(--s1);border:1px solid var(--line2);border-radius:var(--r2);padding:22px;max-width:560px;width:100%}
+.modal h3{margin:0 0 4px;font-size:19px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13px;color:var(--mute);margin-top:10px}
+
+@media (max-width:1050px){.edb{grid-template-columns:1fr}.stage{border-right:0;border-bottom:1px solid var(--line);height:62vh}.fgrid{grid-template-columns:1fr 1fr}}
+@media (max-width:760px){.app{grid-template-columns:1fr}aside{display:none}.wrap{padding:20px 16px}.hero h1{font-size:30px}}
 </style>
 </head>
 <body>
 <div class="app">
   <aside>
-    <div class="logo">cor<b>tes</b></div>
-    <button class="pri" style="width:100%;margin-bottom:14px" onclick="go(null)">+ Novo projeto</button>
+    <div class="brand"><i><svg viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="#111"/></svg></i>cortes</div>
+    <div class="newbtn"><button class="btn pri" onclick="go(null)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Novo projeto</button></div>
     <div class="plist" id="plist"></div>
   </aside>
   <main id="main"></main>
 </div>
 
-<div class="modal" id="modal"><div class="card" id="mcard"></div></div>
+<div class="ed" id="ed"></div>
+<div class="pop" id="pop"></div>
+<div class="modal" id="modal"><div class="box" id="mbox"></div></div>
+<div class="dropzone" id="dz"><div>Solte o vídeo aqui</div></div>
+<div class="toast" id="toast"></div>
 
 <script>
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const fmt = t => { t = Math.max(0, t); const h = Math.floor(t/3600), m = Math.floor(t%3600/60), s = (t%60).toFixed(1).padStart(4,"0");
+/* ---------- utilidades ---------- */
+const $ = (s, el=document) => el.querySelector(s);
+const $$ = (s, el=document) => [...el.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = (t, dec=1) => { t = Math.max(0, t||0); const h = Math.floor(t/3600), m = Math.floor(t%3600/60), s = (t%60).toFixed(dec).padStart(dec?dec+3:2,"0");
   return h ? `${h}:${String(m).padStart(2,"0")}:${s}` : `${m}:${s}` };
-const api = async (path, opts={}) => {
+const dur = s => { s = Math.round(s); return s >= 60 ? `${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}` : `${s}s` };
+const ago = ts => { const d = (Date.now()/1000 - ts); if (d < 60) return "agora"; if (d < 3600) return `há ${Math.floor(d/60)} min`; if (d < 86400) return `há ${Math.floor(d/3600)} h`; return new Date(ts*1000).toLocaleDateString("pt-BR",{day:"numeric",month:"short"}) };
+const eta = s => s < 60 ? "menos de 1 min" : s < 3600 ? `~${Math.round(s/60)} min` : `~${Math.floor(s/3600)} h ${Math.round(s%3600/60)} min`;
+async function api(path, opts={}) {
   const r = await fetch(path, {headers: opts.body && !(opts.body instanceof FormData) ? {"Content-Type":"application/json"} : {}, ...opts});
-  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail } catch{}; throw new Error(m) }
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail } catch {} throw new Error(m) }
   return r.json();
+}
+const patchJSON = (path, body) => api(path, {method:"PATCH", body: JSON.stringify(body)});
+const postJSON = (path, body={}) => api(path, {method:"POST", body: JSON.stringify(body)});
+let toastT;
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 2200) }
+const store = { get(k, d) { try { const v = localStorage.getItem("cortes."+k); return v == null ? d : JSON.parse(v) } catch { return d } },
+                set(k, v) { try { localStorage.setItem("cortes."+k, JSON.stringify(v)) } catch {} } };
+
+const I = { // ícones
+  dl:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>',
+  film:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/></svg>',
+  spark:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/></svg>',
+  dots:'<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  folder:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>',
+  link:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 14a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 10a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1"/></svg>',
+  trash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>',
+  x:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  left:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
+  right:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+  upload:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7 9m5-5l5 5M4 20h16"/></svg>',
+  sliders:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+  copy:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 00-2-2H5a2 2 0 00-2 2v9a2 2 0 002 2h3"/></svg>',
+  redo:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 11-2.3-5.6M20 4v4h-4"/></svg>',
+  kb:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>',
 };
-let STYLES = [], cur = null, proj = null, timer = null, view = localStorage.getItem("view") || "final";
-const LAYOUTS = {auto:"Automático", single:"Seguir quem fala", split:"Tela dividida", game:"Facecam + tela", fit:"Inteiro + fundo"};
-const STYLE_NAMES = {classico:"Clássico amarelo", verde:"Destaque verde", impacto:"Impacto", limpo:"Limpo", nenhuma:"Sem legenda"};
+const LAYOUTS = [
+  ["auto","Automático",'<svg viewBox="0 0 30 46"><rect x="1" y="1" width="28" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 14l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="currentColor"/></svg>'],
+  ["single","Quem fala",'<svg viewBox="0 0 30 46"><rect x="1" y="1" width="28" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="18" r="5" fill="currentColor"/><path d="M6 36c1-7 17-7 18 0" fill="currentColor"/></svg>'],
+  ["split","Dividida",'<svg viewBox="0 0 30 46"><rect x="1" y="1" width="28" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M1 23h28" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="12" r="4" fill="currentColor"/><circle cx="15" cy="34" r="4" fill="currentColor"/></svg>'],
+  ["game","Facecam",'<svg viewBox="0 0 30 46"><rect x="1" y="1" width="28" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M1 16h28" stroke="currentColor" stroke-width="2"/><circle cx="15" cy="9" r="3.5" fill="currentColor"/><path d="M8 26h14v12H8z" fill="currentColor" opacity=".5"/></svg>'],
+  ["fit","Inteiro",'<svg viewBox="0 0 30 46"><rect x="1" y="1" width="28" height="44" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><rect x="1" y="16" width="28" height="14" fill="currentColor" opacity=".6"/></svg>'],
+];
+const STYLE_NAMES = {classico:"Clássico", verde:"Destaque", impacto:"Impacto", limpo:"Limpo", nenhuma:"Sem legenda"};
+const STEPS = [["baixando o vídeo","Baixando o vídeo"],["transcrevendo o áudio","Transcrevendo o áudio"],["a IA está escolhendo os melhores trechos","Escolhendo os melhores trechos"],["revisando as legendas","Revisando as legendas"]];
+const BUSY = ["na fila","analisando","renderizando"];
 
+let STYLES = [], cur = null, proj = null, timer = null, prevState = {};
+let opts = Object.assign({count:10, min_s:25, max_s:75, style:"classico", auto_render:true, instructions:"", cut_from:"", cut_to:""}, store.get("opts", {}));
+
+/* ---------- lista lateral ---------- */
+const stepLabel = s => (STEPS.find(x => x[0] === s) || [s, s])[1];
 async function loadList() {
-  const ps = await api("/api/projects");
-  $("#plist").innerHTML = ps.map(p => `<div class="it ${p.id===cur?"on":""}" onclick="go('${p.id}')">
-    <div class="t">${esc(p.title)}</div>
-    <div class="s">${p.status==="pronto" ? `${p.n_clips} cortes · ${p.n_rendered} prontos` : p.status==="erro" ? "⚠ erro" : esc(p.step||p.status)}</div></div>`).join("")
-    || `<div class="sub" style="padding:8px">Nenhum projeto ainda.</div>`;
+  let ps; try { ps = await api("/api/projects") } catch { return }
+  $("#plist").innerHTML = (ps.length ? `<div class="plabel">Projetos</div>` : "") + ps.map(p => {
+    const busy = ["fila","processando"].includes(p.status);
+    const st = p.status === "erro" ? `<span class="dot err"></span>erro`
+      : busy ? `<span class="dot run"></span>${esc(stepLabel(p.step) || "na fila")}${p.progress ? " · " + Math.round(p.progress*100) + "%" : ""}`
+      : p.n_rendering ? `<span class="dot run"></span>renderizando · ${p.n_rendered}/${p.n_clips}`
+      : `<span class="dot ok"></span>${p.n_clips} cortes · ${ago(p.created)}`;
+    return `<div class="pit ${p.id===cur?"on":""}" onclick="go('${p.id}')">
+      <div class="th" style="${p.has_source?`background-image:url(/api/projects/${p.id}/thumb.jpg)`:""}">${busy?`<i class="mini" style="width:${Math.round((p.progress||0)*100)}%"></i>`:""}</div>
+      <div style="min-width:0"><div class="t">${esc(p.title)}</div><div class="s">${st}</div></div></div>`;
+  }).join("") || `<div class="hint" style="padding:12px 8px">Seus projetos aparecem aqui.</div>`;
 }
 
-function go(id) {
-  cur = id; clearTimeout(timer);
-  history.replaceState(null, "", id ? "#"+id : "#");
+function go(id, push=true) {
+  cur = id; clearTimeout(timer); closeEditor(true); gallerySig = "";
+  if (push) history.pushState(null, "", id ? "#"+id : "#");
+  $("#main").scrollTop = 0;
   loadList();
-  id ? loadProject() : renderNew();
+  id ? loadProject() : renderHome();
+}
+window.onpopstate = () => route();
+function route() {
+  const [pid, cid] = location.hash.slice(1).split("/");
+  if (pid !== cur || !cid) go(pid || null, false);
+  if (cid) { const tryOpen = () => proj && proj.id === pid ? (proj.status === "pronto" && clipById(cid) && openEditor(cid)) : setTimeout(tryOpen, 100); tryOpen() }
 }
 
-function renderNew() {
-  $("#main").innerHTML = `
-  <h1>Novo projeto</h1><div class="sub" style="margin-bottom:16px">Cole um link (YouTube, Twitch, Instagram…) ou arraste um vídeo.</div>
-  <div class="card new">
-    <div class="row"><input type="text" id="url" placeholder="https://www.youtube.com/watch?v=..."><button class="pri" onclick="create()">Gerar cortes</button></div>
-    <div class="drop" id="drop">ou arraste o arquivo de vídeo aqui (ou clique)<input type="file" id="file" accept="video/*" hidden></div>
-    <div class="opts">
-      <label>Quantos cortes<input type="number" id="count" value="10" min="1" max="40"></label>
-      <label>Duração mínima (s)<input type="number" id="min_s" value="25"></label>
-      <label>Duração máxima (s)<input type="number" id="max_s" value="75"></label>
-      <label>Trecho: de (opcional)<input type="text" id="cut_from" placeholder="0:00 = início"></label>
-      <label>até (opcional)<input type="text" id="cut_to" placeholder="vazio = até o fim"></label>
-      <label>Estilo de legenda<select id="style">${STYLES.map(s=>`<option value="${s}">${STYLE_NAMES[s]||s}</option>`).join("")}</select></label>
+/* ---------- tela inicial ---------- */
+function optSummary() {
+  const t = opts.cut_from || opts.cut_to ? `${opts.cut_from||"0:00"} → ${opts.cut_to||"fim"}` : "vídeo todo";
+  return `<span class="chip" onclick="togglePanel()"><b>${opts.count}</b> cortes</span>
+    <span class="chip" onclick="togglePanel()"><b>${opts.min_s}–${opts.max_s}s</b></span>
+    <span class="chip" onclick="togglePanel()">trecho: <b>${esc(t)}</b></span>
+    <span class="chip" onclick="togglePanel()">legenda: <b>${STYLE_NAMES[opts.style]||opts.style}</b></span>
+    ${opts.instructions ? `<span class="chip" onclick="togglePanel()">${I.spark}<b>${esc(opts.instructions.slice(0,28))}${opts.instructions.length>28?"…":""}</b></span>` : ""}
+    <span class="chip" onclick="togglePanel()">${I.sliders}Ajustar</span>`;
+}
+function renderHome() {
+  document.title = "Cortes";
+  $("#main").innerHTML = `<div class="wrap"><div class="hero">
+    <h1>Vídeo longo entra.<br><em>Cortes virais</em> saem.</h1>
+    <p>Cole o link de um podcast, live ou vídeo, ou solte o arquivo em qualquer lugar da tela.</p>
+    <div class="inbox"><input type="text" id="url" placeholder="https://youtube.com/watch?v=…" autocomplete="off" spellcheck="false">
+      <button class="btn pri" id="go" onclick="create()">${I.spark}Criar cortes</button></div>
+    <div class="or">ou</div>
+    <label class="filebtn" id="fb">${I.upload}<span id="fname">Escolher um vídeo do computador</span><input type="file" id="file" accept="video/*" hidden></label>
+    <div class="optsum" id="optsum">${optSummary()}</div>
+    <div class="panel" id="panel">
+      <div class="fgrid">
+        <label class="field">Quantos cortes<input type="number" id="o_count" min="1" max="40" value="${opts.count}"></label>
+        <label class="field">Duração mín. (s)<input type="number" id="o_min" min="5" value="${opts.min_s}"></label>
+        <label class="field">Duração máx. (s)<input type="number" id="o_max" min="10" value="${opts.max_s}"></label>
+        <div class="field" style="justify-content:flex-end;padding-bottom:9px"><label class="switch"><input type="checkbox" id="o_auto" ${opts.auto_render?"checked":""}><i></i>Renderizar sozinho</label></div>
+        <label class="field wide">Trecho: começar em <input type="text" id="o_from" placeholder="0:00  (ex: 1:00:00)" value="${esc(opts.cut_from||"")}"></label>
+        <label class="field wide">terminar em <input type="text" id="o_to" placeholder="até o fim  (ex: 1:30:00)" value="${esc(opts.cut_to||"")}"></label>
+        <div class="field full">Estilo da legenda<div class="styles">${STYLES.map(s => `<div class="sty ${s===opts.style?"on":""}" data-s="${s}" onclick="pickStyle('${s}')">${s==="nenhuma" ? `<div class="none">sem legenda</div>` : `<img src="/api/style-preview/${s}.png" alt="">`}<span>${STYLE_NAMES[s]||s}</span></div>`).join("")}</div></div>
+        <label class="field full">O que a IA deve procurar <span class="hint">opcional</span>
+          <textarea id="o_instr" rows="2" placeholder="Deixe vazio para pegar os momentos com mais chance de viralizar">${esc(opts.instructions||"")}</textarea>
+          <div class="examples">${["momentos engraçados","histórias pessoais fortes","polêmicas e opiniões fortes","dicas práticas","jogadas épicas e reações"].map(x=>`<span class="chip" onclick="addInstr('${x}')">+ ${x}</span>`).join("")}<span class="chip" onclick="clearInstr()">limpar</span></div></label>
+      </div>
     </div>
-    <label class="sub" style="display:block;margin-top:12px">O que procurar (opcional)
-      <textarea id="instr" placeholder="ex: só as partes engraçadas · momentos em que ele fala de dinheiro · jogadas épicas e reações"></textarea></label>
-  </div>`;
-  const drop = $("#drop"), file = $("#file");
-  drop.onclick = () => file.click();
-  file.onchange = () => { if (file.files[0]) drop.textContent = "📎 " + file.files[0].name };
-  drop.ondragover = e => { e.preventDefault(); drop.classList.add("over") };
-  drop.ondragleave = () => drop.classList.remove("over");
-  drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); file.files = e.dataTransfer.files; file.onchange() };
-  $("#url").onkeydown = e => e.key === "Enter" && create();
+  </div></div>`;
+  const url = $("#url"), file = $("#file");
+  url.focus();
+  url.onkeydown = e => e.key === "Enter" && create();
+  file.onchange = () => { if (file.files[0]) { $("#fname").textContent = file.files[0].name; $("#fb").classList.add("has"); url.value = ""; $("#go").focus() } };
+  for (const [id, k, num] of [["o_count","count",1],["o_min","min_s",1],["o_max","max_s",1],["o_from","cut_from"],["o_to","cut_to"],["o_instr","instructions"]])
+    $("#"+id).oninput = e => { opts[k] = num ? +e.target.value : e.target.value.trim(); saveOpts() };
+  $("#o_auto").onchange = e => { opts.auto_render = e.target.checked; saveOpts() };
 }
+function saveOpts() { store.set("opts", opts); const s = $("#optsum"); if (s) s.innerHTML = optSummary() }
+function togglePanel() { $("#panel").classList.toggle("on") }
+function pickStyle(s) { opts.style = s; saveOpts(); $$(".sty").forEach(e => e.classList.toggle("on", e.dataset.s === s)) }
+function addInstr(x) { const t = $("#o_instr"); t.value = t.value.trim() ? t.value.trim() + ", " + x : x; t.oninput({target:t}) }
+function clearInstr() { const t = $("#o_instr"); t.value = ""; t.oninput({target:t}) }
 
-async function create() {
+async function create(fileOverride) {
+  const url = $("#url")?.value.trim() || "", f = fileOverride || $("#file")?.files[0];
+  if (!f && !url) { $("#url")?.focus(); return toast("Cole um link ou escolha um vídeo") }
+  for (const k of ["cut_from","cut_to"]) if (opts[k] && !/^\d+(:\d{1,2}){0,2}$/.test(opts[k])) return toast("Trecho: use o formato 1:02:03");
   const fd = new FormData();
-  fd.append("url", $("#url").value);
-  const f = $("#file").files[0]; if (f) fd.append("file", f);
-  for (const k of ["count","min_s","max_s","style","cut_from","cut_to"]) fd.append(k, $("#"+k).value.trim());
-  fd.append("instructions", $("#instr").value);
-  if (!f && !$("#url").value.trim()) return alert("Cole um link ou escolha um arquivo.");
-  const bad = ["cut_from","cut_to"].find(k => $("#"+k).value.trim() && !/^\d+(:\d{1,2}){0,2}$/.test($("#"+k).value.trim()));
-  if (bad) return alert("Use o formato 1:02:03, 62:03 ou 3723 no trecho.");
-  $("#main").innerHTML = `<div class="empty">Enviando…</div>`;
+  if (f) fd.append("file", f); else fd.append("url", url);
+  for (const k of ["count","min_s","max_s","style","instructions","cut_from","cut_to"]) fd.append(k, opts[k] ?? "");
+  fd.append("auto_render", opts.auto_render ? "true" : "false");
+  const b = $("#go"); if (b) { b.disabled = true; b.innerHTML = `<span class="spin"></span>${f ? "Enviando…" : "Criando…"}` }
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
   try { const p = await api("/api/projects", {method:"POST", body: fd}); go(p.id) }
-  catch(e) { alert(e.message); renderNew() }
+  catch (e) { toast(e.message); if (b) { b.disabled = false; b.innerHTML = `${I.spark}Criar cortes` } }
 }
 
+/* arrastar e soltar em qualquer lugar */
+let dragN = 0;
+addEventListener("dragenter", e => { if (e.dataTransfer?.types.includes("Files")) { dragN++; $("#dz").classList.add("on") } });
+addEventListener("dragleave", () => { if (--dragN <= 0) { dragN = 0; $("#dz").classList.remove("on") } });
+addEventListener("dragover", e => e.preventDefault());
+addEventListener("drop", e => { e.preventDefault(); dragN = 0; $("#dz").classList.remove("on");
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  if (!f.type.startsWith("video/") && !/\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(f.name)) return toast("Isso não parece um vídeo");
+  if (cur) go(null); setTimeout(() => create(f), 50) });
+/* colar link em qualquer lugar da tela inicial */
+addEventListener("paste", e => { if (cur || document.activeElement?.matches("input,textarea")) return;
+  const t = e.clipboardData.getData("text").trim(); if (/^https?:\/\//.test(t) && $("#url")) { $("#url").value = t; $("#go").focus() } });
+
+/* ---------- projeto ---------- */
 async function loadProject() {
   const id = cur;
-  try { proj = await api("/api/projects/"+id) } catch(e) { $("#main").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return }
+  try { proj = await api("/api/projects/"+id) } catch (e) { $("#main").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return }
   if (id !== cur) return;
-  renderProject();
-  const busy = ["fila","processando"].includes(proj.status) || proj.clips.some(c => ["na fila","analisando","renderizando"].includes(c.status));
+  notifyChanges();
+  if (proj.status === "pronto") renderGallery(); else renderProcessing();
+  if (edClip) edSync();
+  const busy = ["fila","processando"].includes(proj.status) || proj.clips.some(c => BUSY.includes(c.status));
+  clearTimeout(timer);
   if (busy) timer = setTimeout(() => { loadProject(); loadList() }, 1500);
+  else loadList();
 }
 
-function renderProject() {
-  const p = proj, m = $("#main");
-  const head = `<h1>${esc(p.title)}</h1>
-    <div class="sub">${p.meta ? `${fmt(p.meta.duration)} · ${p.meta.width}×${p.meta.height}` : ""}${(p.opts.cut_from||p.opts.cut_to) ? ` · trecho ${fmt(p.opts.cut_from||0)} até ${p.opts.cut_to ? fmt(p.opts.cut_to) : "o fim"}` : ""}${p.source.startsWith("http") ? ` · <a style="color:var(--mute)" href="${esc(p.source)}" target="_blank">fonte</a>` : ""}</div>`;
-  if (p.status === "erro") { m.innerHTML = head + `<div class="card" style="margin-top:16px"><div class="err">${esc(p.error)}</div><div style="margin-top:12px"><button onclick="redo()">Tentar de novo</button> <button onclick="del()">Apagar</button></div></div>`; return }
-  if (p.status !== "pronto") {
-    m.innerHTML = head + `<div class="card" style="margin-top:16px"><b>${esc(p.step || "na fila")}…</b>
-      <div class="bar"><i style="width:${Math.round((p.progress||0)*100)}%"></i></div>
-      <div class="sub" style="margin-top:8px">Vídeo de 1 h leva uns 15 min para transcrever no seu Mac. Pode fechar a aba: continua rodando.</div></div>`;
+function notifyChanges() {
+  const p = proj, rend = p.clips.filter(c => BUSY.includes(c.status)).length;
+  const was = prevState[p.id];
+  prevState[p.id] = {status: p.status, rend};
+  if (!was) return;
+  const notify = (title, body) => { toast(title); if (document.hidden && "Notification" in window && Notification.permission === "granted") new Notification(title, {body}) };
+  if (was.status !== "pronto" && p.status === "pronto") notify(`${p.clips.length} cortes encontrados`, p.title);
+  if (was.status !== "erro" && p.status === "erro") notify("Deu erro no projeto", p.title);
+  if (was.rend > 0 && rend === 0 && p.status === "pronto") notify("Cortes renderizados ✓", p.title);
+}
+
+function renderProcessing() {
+  const p = proj;
+  document.title = `(${Math.round((p.progress||0)*100)}%) ${p.title}`;
+  if (p.status === "erro") {
+    $("#main").innerHTML = `<div class="wrap"><div class="proc"><h1>${esc(p.title)}</h1><div class="meta">Algo deu errado.</div>
+      <div class="errbox" style="margin-top:18px">${esc(p.error)}</div>
+      <div style="display:flex;gap:8px;margin-top:16px"><button class="btn pri" onclick="redo()">${I.redo}Tentar de novo</button><button class="btn" onclick="del()">${I.trash}Apagar</button></div></div></div>`;
     return;
   }
-  // não redesenha cards com vídeo tocando
-  const playing = [...document.querySelectorAll("video")].some(v => !v.paused);
-  if (playing && document.querySelector(".grid")) { updateStatuses(); return }
-  const rendered = p.clips.filter(c => c.file).length;
-  m.innerHTML = head + `
-    <div class="tools">
-      <button class="pri" onclick="renderAll()">Renderizar todos (${p.clips.length})</button>
-      <button onclick="openFolder()" ${rendered?"":"disabled"}>Abrir pasta dos vídeos</button>
-      <button onclick="redoDialog()">Pedir outros cortes</button>
-      <div class="tabs" style="margin-left:auto"><button class="sm ${view==="final"?"on":""}" onclick="setView('final')">Ver vertical</button><button class="sm ${view==="orig"?"on":""}" onclick="setView('orig')">Ver original</button></div>
-      <button class="sm" onclick="del()" title="Apagar projeto">🗑</button>
-    </div>
-    <div class="grid">${p.clips.sort((a,b)=>b.score-a.score).map(card).join("")}</div>`;
-  for (const c of p.clips) bindRange(c);
+  let idx = STEPS.findIndex(s => s[0] === p.step);
+  const isUrl = p.source.startsWith("http");
+  if (p.step === "preparando o vídeo" || p.step === "cortando o trecho") idx = 0;
+  if (p.status === "fila") idx = -1;
+  const elapsed = p.step_started ? Date.now()/1000 - p.step_started : 0;
+  const pr = p.progress || 0;
+  const remain = pr > 0.03 && elapsed > 5 ? elapsed / pr * (1 - pr) : null;
+  const sect = p.opts.cut_from || p.opts.cut_to;
+  const rows = STEPS.map(([k, name], i) => {
+    const done = idx > i, now = idx === i;
+    let nm = name; if (i === 0 && !isUrl) nm = "Preparando o vídeo";
+    let det = "";
+    if (now) {
+      const ind = i >= 2 || (i === 0 && sect && pr < 0.01) || (i === 0 && !isUrl);
+      const txt = i === 2 ? "o Claude está lendo a transcrição inteira" : i === 3 ? "corrigindo nomes e palavras" : i === 0 && sect && isUrl ? "baixando só o trecho pedido" : i === 0 && !isUrl ? "copiando o arquivo" : null;
+      det = `<div class="det">${ind ? txt : `${Math.round(pr*100)}%${remain ? " · faltam " + eta(remain) : ""}`}</div>
+        <div class="bar ${ind?"ind":""}"><i style="width:${Math.round(pr*100)}%"></i></div>`;
+    }
+    return `<div class="stp ${done?"done":""} ${now?"cur":""}"><div class="ic">${done ? I.check : now ? '<span class="spin"></span>' : i+1}</div><div style="flex:1"><div class="nm">${nm}</div>${det}</div></div>`;
+  }).join("");
+  $("#main").innerHTML = `<div class="wrap"><div class="proc">
+    <h1>${esc(p.title)}</h1>
+    <div class="meta">${p.meta ? `${fmt(p.meta.duration,0)} de vídeo` : (isUrl ? `<a href="${esc(p.source)}" target="_blank" style="color:var(--mute)">${esc(p.source)}</a>` : "")}${p.status==="fila" ? `<span class="sep">·</span>esperando a vez na fila` : ""}</div>
+    <div class="steps">${rows}</div>
+    <p class="hint" style="text-align:center;margin-top:18px">Pode fechar esta aba ou começar outro projeto. Tudo continua rodando no seu Mac${("Notification" in window && Notification.permission==="granted") ? " e você recebe um aviso quando terminar" : ""}.</p>
+  </div></div>`;
 }
 
-function updateStatuses() {
-  for (const c of proj.clips) { const el = document.getElementById("st-"+c.id); if (el) el.innerHTML = status(c) }
+let gallerySig = "", gsort = store.get("sort", "score");
+function renderGallery() {
+  const p = proj, clips = sorted();
+  const rendered = clips.filter(c => c.file).length, busy = clips.filter(c => BUSY.includes(c.status));
+  document.title = busy.length ? `(${rendered}/${clips.length}) ${p.title}` : p.title;
+  const sig = JSON.stringify([p.id, clips.map(c => [c.id, c.file, c.status, c.stale, c.title, c.start, c.end, c.score]), gsort]);
+  if (sig === gallerySig && $(".gallery")) return updateProgress();
+  gallerySig = sig;
+  const pending = clips.filter(c => !c.file || c.stale).length;
+  $("#main").innerHTML = `<div class="wrap">
+    <div class="phead"><div><h1>${esc(p.title)}</h1>
+      <div class="meta">${fmt(p.meta.duration,0)} de vídeo${p.opts.cut_from||p.opts.cut_to ? `<span class="sep">·</span>trecho ${fmt(p.opts.cut_from||0,0)} → ${p.opts.cut_to ? fmt(p.opts.cut_to,0) : "fim"}` : ""}<span class="sep">·</span>${clips.length} cortes<span class="sep">·</span>${rendered} prontos</div></div>
+      <div class="pacts">
+        ${pending && !busy.length ? `<button class="btn" onclick="renderAll()">${I.film}Renderizar ${pending === clips.length ? "todos" : pending + (pending > 1 ? " pendentes" : " pendente")}</button>` : ""}
+        <a class="btn ${rendered?"pri":""}" ${rendered ? `href="/api/projects/${p.id}/zip"` : 'aria-disabled="true" style="opacity:.4;pointer-events:none"'}>${I.dl}Baixar todos</a>
+        <div class="menu" id="pmenu"><button class="btn icon" onclick="toggleMenu(event)" title="Mais">${I.dots}</button><div class="dd">
+          <button onclick="redoDialog()">${I.redo}Pedir outros cortes</button>
+          <button onclick="openFolder()">${I.folder}Abrir pasta no Finder</button>
+          ${p.source.startsWith("http") ? `<a href="${esc(p.source)}" target="_blank">${I.link}Ver vídeo original</a>` : ""}
+          <button onclick="showKeys()">${I.kb}Atalhos de teclado</button>
+          <button class="danger" onclick="del()">${I.trash}Apagar projeto</button></div></div>
+      </div></div>
+    ${busy.length ? `<div class="rbar"><span class="spin" style="color:var(--acc)"></span><span id="rtxt"></span><div class="bar"><i id="rbar"></i></div><span class="hint" id="reta"></span></div>` : ""}
+    <div class="toolbar"><span class="cnt">Cortes</span><div class="seg">
+      <button class="${gsort==="score"?"on":""}" onclick="setSort('score')">Melhores primeiro</button>
+      <button class="${gsort==="time"?"on":""}" onclick="setSort('time')">Ordem do vídeo</button></div>
+      <span class="hint" style="margin-left:auto">clique num corte para ajustar · passe o mouse para ver</span></div>
+    <div class="gallery">${clips.map(card).join("")}</div></div>`;
+  bindCards();
+  updateProgress();
 }
-
-function status(c) {
-  if (["na fila","analisando","renderizando"].includes(c.status))
-    return `<span class="prog">${c.status}${c.status==="renderizando" ? " " + Math.round((c.progress||0)*100) + "%" : "…"}</span>`;
-  if (c.status === "erro") return `<span class="err">erro: ${esc((c.error||"").slice(0,200))}</span>`;
-  if (c.stale) return `<span class="prog">alterado, renderize de novo</span>`;
-  return "";
-}
+function setSort(s) { gsort = s; store.set("sort", s); renderGallery() }
+const sorted = () => [...proj.clips].sort((a,b) => gsort === "time" ? a.start - b.start : b.score - a.score);
+const scClass = s => s >= 85 ? "hi" : s >= 70 ? "md" : "lo";
+const thumbUrl = c => `/api/projects/${proj.id}/clips/${c.id}/thumb.jpg?v=${encodeURIComponent(c.file || c.start)}`;
 
 function card(c) {
-  const sc = c.score >= 85 ? "hi" : c.score >= 70 ? "md" : "lo";
-  const dur = c.end - c.start;
-  const showFinal = c.file && view === "final";
-  const src = showFinal ? `/media/${proj.id}/renders/${c.file}` : `/media/${proj.id}/source.mp4#t=${c.start},${c.end}`;
-  const busy = ["na fila","analisando","renderizando"].includes(c.status);
-  return `<div class="clip" id="clip-${c.id}">
-    <div class="vid ${showFinal?"vert":""}"><span class="score ${sc}">${c.score}</span>
-      ${c.file ? `<span class="badge">✓ pronto</span>` : ""}
-      <video id="v-${c.id}" src="${src}" controls preload="metadata" playsinline></video></div>
-    <div class="body">
-      <div class="ttl" contenteditable="true" onblur="setField('${c.id}','title',this.innerText.trim())">${esc(c.title)}</div>
-      <div class="hook">“${esc(c.hook)}”</div>
-      <div class="why">${esc(c.why)}</div>
-      <div class="tc">
-        <button class="sm" onclick="nudge('${c.id}','start',-1)">−1s</button><button class="sm" onclick="nudge('${c.id}','start',1)">+1s</button>
-        <b title="início">${fmt(c.start)}</b> → <b title="fim">${fmt(c.end)}</b>
-        <button class="sm" onclick="nudge('${c.id}','end',-1)">−1s</button><button class="sm" onclick="nudge('${c.id}','end',1)">+1s</button>
-        <span class="sub">${dur.toFixed(0)}s</span>
-      </div>
-      ${!showFinal ? `<div class="tc"><button class="sm" onclick="markHere('${c.id}','start')">⇤ início aqui</button><button class="sm" onclick="markHere('${c.id}','end')">fim aqui ⇥</button>${(c.start!==c.orig_start||c.end!==c.orig_end)?`<button class="sm" onclick="resetRange('${c.id}')">restaurar</button>`:""}</div>` : ""}
-      <div class="ctl">
-        <select onchange="setField('${c.id}','style',this.value)">${STYLES.map(s=>`<option value="${s}" ${s===c.style?"selected":""}>${STYLE_NAMES[s]||s}</option>`).join("")}</select>
-        <select onchange="setField('${c.id}','layout',this.value)">${Object.entries(LAYOUTS).map(([k,v])=>`<option value="${k}" ${k===c.layout?"selected":""}>${v}</option>`).join("")}</select>
-      </div>
-      <label class="chk"><input type="checkbox" ${c.show_title?"checked":""} onchange="setField('${c.id}','show_title',this.checked)"> título no topo nos primeiros 3s</label>
-      <div id="st-${c.id}">${status(c)}</div>
-      <div class="acts">
-        <button class="sm ${c.file && !c.stale ? "" : "pri"}" onclick="renderOne('${c.id}')" ${busy?"disabled":""}>${c.file ? "Renderizar de novo" : "Renderizar"}</button>
-        <button class="sm" onclick="editWords('${c.id}')">Editar legenda</button>
-        <button class="sm" onclick="copyCap('${c.id}')">Copiar texto do post</button>
-        ${c.file ? `<a href="/media/${proj.id}/renders/${c.file}" download="${esc(c.title.replace(/[\\/:*?"<>|]/g,""))}.mp4"><button class="sm">Baixar</button></a>` : ""}
-      </div>
-    </div></div>`;
+  const busy = BUSY.includes(c.status);
+  const tag = c.status === "erro" ? `<span class="tag err">erro</span>` : c.stale ? `<span class="tag stale">alterado</span>` : !c.file && !busy ? `<span class="tag todo">não renderizado</span>` : "";
+  const ov = busy ? `<div class="ov" id="ov-${c.id}"><div class="ring" style="--p:${Math.round((c.progress||0)*100)}"><span>${c.status==="renderizando" ? Math.round((c.progress||0)*100)+"%" : '<span class="spin" style="width:14px;height:14px"></span>'}</span></div><span class="ovt">${c.status==="na fila" ? "na fila" : c.status==="analisando" ? "enquadrando" : "renderizando"}</span></div>` : "";
+  return `<div class="card" data-id="${c.id}" onclick="openEditor('${c.id}')">
+    <div class="vb" style="background-image:url('${thumbUrl(c)}')">
+      <span class="sc ${scClass(c.score)}">${c.score}</span>${tag}<span class="du">${dur(c.end-c.start)}</span>${ov}
+      ${c.file && !busy ? `<video muted loop playsinline preload="none" data-src="/media/${proj.id}/renders/${c.file}"></video>` : ""}
+    </div>
+    <div class="ct">${esc(c.title)}</div><div class="ch">“${esc(c.hook)}”</div></div>`;
+}
+function bindCards() {
+  $$(".card").forEach(el => {
+    const v = $("video", el); if (!v) return;
+    let t;
+    el.onmouseenter = () => { t = setTimeout(() => { if (!v.src) v.src = v.dataset.src; v.currentTime = 0; v.play().then(() => v.classList.add("on")).catch(()=>{}) }, 250) };
+    el.onmouseleave = () => { clearTimeout(t); v.pause(); v.classList.remove("on") };
+  });
+}
+function updateProgress() {
+  for (const c of proj.clips) {
+    const ov = document.getElementById("ov-"+c.id); if (!ov) continue;
+    const r = $(".ring", ov); r.style.setProperty("--p", Math.round((c.progress||0)*100));
+    if (c.status === "renderizando") $("span", r).textContent = Math.round((c.progress||0)*100) + "%";
+  }
+  const clips = proj.clips, busy = clips.filter(c => BUSY.includes(c.status));
+  if (!busy.length || !$("#rbar")) return;
+  const done = clips.length - busy.length;
+  const tot = (done + busy.reduce((a,c) => a + (c.progress||0), 0)) / clips.length;
+  $("#rbar").style.width = Math.round(tot*100) + "%";
+  $("#rtxt").textContent = `Renderizando ${Math.min(clips.length, done + 1)} de ${clips.length}`;
+  const left = busy.reduce((a,c) => a + (c.end - c.start) * (1 - (c.progress||0)), 0) * 0.7;
+  $("#reta").textContent = "faltam " + eta(left);
 }
 
-function bindRange(c) {
-  const v = document.getElementById("v-"+c.id);
-  if (!v || (c.file && view === "final")) return;
-  v.addEventListener("loadedmetadata", () => { if (v.currentTime < c.start) v.currentTime = c.start });
-  v.addEventListener("play", () => { if (v.currentTime < c.start - .2 || v.currentTime >= c.end) v.currentTime = c.start });
-  v.addEventListener("timeupdate", () => { if (v.currentTime >= c.end) { v.pause(); v.currentTime = c.start } });
-}
-
-function setView(v) { view = v; localStorage.setItem("view", v); renderProject() }
-async function patch(cid, body) {
-  const c = await api(`/api/projects/${proj.id}/clips/${cid}`, {method:"PATCH", body: JSON.stringify(body)});
-  Object.assign(proj.clips.find(x => x.id === cid), c);
-  return c;
-}
-async function setField(cid, k, v) { await patch(cid, {[k]: v}); updateStatuses() }
-async function nudge(cid, k, d) {
-  const c = proj.clips.find(x => x.id === cid);
-  try { await patch(cid, {[k]: +(c[k] + d).toFixed(2)}); rerenderCard(cid) } catch(e) { alert(e.message) }
-}
-async function markHere(cid, k) {
-  const v = document.getElementById("v-"+cid);
-  try { await patch(cid, {[k]: +v.currentTime.toFixed(2)}); rerenderCard(cid) } catch(e) { alert(e.message) }
-}
-async function resetRange(cid) {
-  const c = proj.clips.find(x => x.id === cid);
-  await patch(cid, {start: c.orig_start, end: c.orig_end}); rerenderCard(cid);
-}
-function rerenderCard(cid) {
-  const c = proj.clips.find(x => x.id === cid);
-  const el = document.getElementById("clip-"+cid);
-  el.outerHTML = card(c); bindRange(c);
-}
-async function renderOne(cid) {
-  await api(`/api/projects/${proj.id}/clips/${cid}/render`, {method:"POST"});
-  clearTimeout(timer); loadProject();
-}
-async function renderAll() {
-  const ids = proj.clips.filter(c => !c.file || c.stale).map(c => c.id);
-  if (!ids.length && !confirm("Todos já estão renderizados. Renderizar tudo de novo?")) return;
-  await api(`/api/projects/${proj.id}/render`, {method:"POST", body: JSON.stringify({ids: ids.length ? ids : null})});
-  clearTimeout(timer); loadProject();
-}
-function openFolder() { api(`/api/projects/${proj.id}/open`, {method:"POST"}) }
-async function del() {
-  if (!confirm("Apagar este projeto e todos os vídeos dele?")) return;
-  await api(`/api/projects/${proj.id}`, {method:"DELETE"}); go(null);
-}
-function copyCap(cid) {
-  const c = proj.clips.find(x => x.id === cid);
-  navigator.clipboard.writeText(c.caption || c.title);
-}
-async function redo(opts={}) {
-  await api(`/api/projects/${proj.id}/redo`, {method:"POST", body: JSON.stringify(opts)});
-  loadProject(); loadList();
-}
+function toggleMenu(e) { e.stopPropagation(); $("#pmenu").classList.toggle("on") }
+addEventListener("click", () => $("#pmenu")?.classList.remove("on"));
+async function renderAll() { await postJSON(`/api/projects/${proj.id}/render`, {ids: proj.clips.filter(c => !c.file || c.stale).map(c => c.id)}); toast("Renderizando…"); loadProject() }
+function openFolder() { postJSON(`/api/projects/${proj.id}/open`) }
+async function del() { if (!confirm(`Apagar "${proj.title}" e todos os vídeos dele?`)) return; await api(`/api/projects/${proj.id}`, {method:"DELETE"}); toast("Projeto apagado"); go(null) }
+async function redo(o={}) { await postJSON(`/api/projects/${proj.id}/redo`, o); closeModal(); gallerySig = ""; loadProject(); loadList() }
 function redoDialog() {
   const o = proj.opts || {};
-  $("#mcard").innerHTML = `<h1>Pedir outros cortes</h1><div class="sub">Reaproveita a transcrição; só a escolha é refeita. Os cortes atuais serão substituídos.</div>
-    <div class="opts"><label>Quantos<input type="number" id="r_count" value="${o.count||10}"></label>
-    <label>Mín. (s)<input type="number" id="r_min" value="${o.min_s||25}"></label><label>Máx. (s)<input type="number" id="r_max" value="${o.max_s||75}"></label></div>
-    <label class="sub" style="display:block;margin-top:12px">O que procurar<textarea id="r_instr">${esc(o.instructions||"")}</textarea></label>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"><button onclick="closeModal()">Cancelar</button>
-    <button class="pri" onclick="closeModal();redo({count:+r_count.value,min_s:+r_min.value,max_s:+r_max.value,instructions:r_instr.value})">Refazer</button></div>`;
-  $("#modal").classList.add("on");
+  modal(`<h3>Pedir outros cortes</h3><div class="hint">A transcrição é reaproveitada, então leva só 1 ou 2 minutos. Os cortes atuais serão substituídos.</div>
+    <div class="fgrid" style="grid-template-columns:repeat(3,1fr);margin-top:16px">
+      <label class="field">Quantos<input type="number" id="r_count" value="${o.count||10}"></label>
+      <label class="field">Mín. (s)<input type="number" id="r_min" value="${o.min_s||25}"></label>
+      <label class="field">Máx. (s)<input type="number" id="r_max" value="${o.max_s||75}"></label>
+      <label class="field full">O que procurar<textarea id="r_instr" rows="3" placeholder="ex: só as partes engraçadas">${esc(o.instructions||"")}</textarea></label></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button class="btn ghost" onclick="closeModal()">Cancelar</button>
+    <button class="btn pri" onclick="redo({count:+r_count.value,min_s:+r_min.value,max_s:+r_max.value,instructions:r_instr.value})">${I.spark}Refazer cortes</button></div>`);
 }
-async function editWords(cid) {
-  const ws = await api(`/api/projects/${proj.id}/clips/${cid}/words`);
-  $("#mcard").innerHTML = `<h1>Editar legenda</h1><div class="sub">Corrija qualquer palavra. Deixe vazio para escondê-la da legenda. Palavras em amarelo foram alteradas.</div>
-    <div class="words">${ws.map(w => `<input data-i="${w.i}" data-o="${esc(w.w)}" value="${esc(w.w)}" size="${Math.max(2,w.w.length)}" title="${w.s.toFixed(1)}s">`).join("")}</div>
-    <div style="display:flex;gap:8px;justify-content:flex-end"><button onclick="closeModal()">Cancelar</button><button class="pri" onclick="saveWords('${cid}')">Salvar</button></div>`;
-  $("#mcard").querySelectorAll(".words input").forEach(i => i.oninput = () => { i.size = Math.max(2, i.value.length); i.classList.toggle("ch", i.value !== i.dataset.o) });
-  $("#modal").classList.add("on");
-}
-async function saveWords(cid) {
-  const edits = {};
-  $("#mcard").querySelectorAll(".words input").forEach(i => { if (i.value !== i.dataset.o) edits[i.dataset.i] = i.value });
-  if (Object.keys(edits).length) await patch(cid, {word_edits: edits});
-  closeModal(); updateStatuses();
-}
+function modal(html) { $("#mbox").innerHTML = html; $("#modal").classList.add("on") }
 function closeModal() { $("#modal").classList.remove("on") }
 $("#modal").onclick = e => { if (e.target.id === "modal") closeModal() };
+function showKeys() {
+  modal(`<h3>Atalhos de teclado</h3><div class="hint">No editor de corte:</div><div class="keys">
+    <span><kbd>espaço</kbd></span><span>tocar / pausar</span><span><kbd>←</kbd> <kbd>→</kbd></span><span>voltar / avançar 1 s (com shift: 5 s)</span>
+    <span><kbd>I</kbd></span><span>início do corte onde o vídeo está</span><span><kbd>O</kbd></span><span>fim do corte onde o vídeo está</span>
+    <span><kbd>J</kbd> <kbd>K</kbd></span><span>corte anterior / próximo</span><span><kbd>V</kbd></span><span>alternar vertical / original</span>
+    <span><kbd>R</kbd></span><span>renderizar</span><span><kbd>esc</kbd></span><span>fechar</span></div>
+    <div style="text-align:right;margin-top:18px"><button class="btn" onclick="closeModal()">Fechar</button></div>`);
+}
 
+/* ---------- editor ---------- */
+let edClip = null, edWords = [], edMode = "v", edTab = store.get("tab", "tr"), edDraft = null, edRenderedRange = null, lastFile = {};
+const clipById = id => proj.clips.find(c => c.id === id);
+
+async function openEditor(id) {
+  edClip = id; edDraft = null; edWords = [];
+  history.replaceState(null, "", `#${proj.id}/${id}`);
+  const c = clipById(id);
+  lastFile[id] = c.file;
+  edMode = c.file && !c.stale ? "v" : "o";
+  $("#ed").classList.add("on");
+  buildEditor();
+  const ws = await api(`/api/projects/${proj.id}/clips/${id}/words?pad=25`);
+  if (edClip !== id) return;
+  edWords = ws; drawWave(); renderTab();
+}
+function closeEditor(silent) {
+  if (!edClip) return;
+  const v = $("#vid"); if (v) v.pause();
+  edClip = null; $("#ed").classList.remove("on"); $("#ed").innerHTML = ""; hidePop();
+  if (cur) history.replaceState(null, "", "#" + cur);
+  if (!silent) { gallerySig = ""; renderGallery() }
+}
+function buildEditor() {
+  const c = clipById(edClip), list = sorted(), i = list.findIndex(x => x.id === c.id);
+  $("#ed").innerHTML = `
+    <div class="edh"><button class="btn icon ghost" onclick="closeEditor()" title="Fechar (esc)">${I.x}</button>
+      <span class="pos">${i+1} de ${list.length}</span>
+      <span class="sc ${scClass(c.score)}" style="position:static">${c.score}</span>
+      <div class="tt" id="edtitle">${esc(c.title)}</div>
+      <button class="btn icon ghost" onclick="edNav(-1)" title="Anterior (J)" ${i===0?"disabled":""}>${I.left}</button>
+      <button class="btn icon ghost" onclick="edNav(1)" title="Próximo (K)" ${i===list.length-1?"disabled":""}>${I.right}</button>
+      <button class="btn icon ghost" onclick="showKeys()" title="Atalhos">${I.kb}</button></div>
+    <div class="edb">
+      <div class="stage">
+        <div class="stagetop"><div class="seg"><button id="mv" onclick="setMode('v')">Vertical</button><button id="mo" onclick="setMode('o')">Original</button></div></div>
+        <div class="player" id="player"></div>
+        <div class="trim"><div class="tl" id="tl"><div class="wv" id="wv"></div><div class="sel" id="tsel"></div><div class="hd" id="h0"></div><div class="hd" id="h1"></div><div class="ph" id="tph"></div></div>
+          <div class="tlinfo"><span>início <b id="ts"></b></span>
+            <span style="display:flex;gap:6px"><button class="btn sm" onclick="markAt('start')">⇤ Início aqui <kbd>I</kbd></button><button class="btn sm" onclick="markAt('end')">Fim aqui <kbd>O</kbd> ⇥</button><button class="btn sm ghost" id="rst" onclick="resetRange()">Restaurar</button></span>
+            <span>fim <b id="te"></b> · <b id="td"></b></span></div></div>
+      </div>
+      <div class="side">
+        <div class="tabs"><button data-t="tr" onclick="setTab('tr')">Legenda</button><button data-t="vis" onclick="setTab('vis')">Visual</button><button data-t="post" onclick="setTab('post')">Post</button></div>
+        <div class="tabc" id="tabc"></div>
+        <div class="edf"><div class="st" id="edst"></div><span id="edbtns" style="display:flex;gap:8px"></span></div>
+      </div>
+    </div>`;
+  setupPlayer(); setupTimeline(); renderTab(); edFooter();
+}
+function edNav(d) { const list = sorted(), i = list.findIndex(x => x.id === edClip); const n = list[i+d]; if (n) { $("#vid")?.pause(); openEditor(n.id) } }
+
+/* player */
+function setMode(m) { const c = clipById(edClip); if (m === "v" && !c.file) return toast("Renderize para ver a versão vertical"); edMode = m; setupPlayer() }
+function setupPlayer() {
+  const c = clipById(edClip), pl = $("#player");
+  $("#mv").classList.toggle("on", edMode === "v"); $("#mo").classList.toggle("on", edMode === "o");
+  $("#mv").disabled = !c.file;
+  pl.className = "player " + edMode;
+  if (edMode === "v") {
+    edRenderedRange = c.rendered_range || [c.start, c.end];
+    pl.innerHTML = `<video id="vid" src="/media/${proj.id}/renders/${c.file}" poster="${thumbUrl(c)}" controls playsinline preload="auto"></video>${c.stale ? `<div class="note">Você mudou o corte; isto ainda é a versão antiga <button class="btn sm pri" onclick="renderCur()">Renderizar</button></div>` : ""}`;
+  } else {
+    pl.innerHTML = `<video id="vid" src="/media/${proj.id}/source.mp4#t=${c.start}" controls playsinline preload="auto"></video>`;
+    const v = $("#vid");
+    v.addEventListener("play", () => { const r = range(); if (v.currentTime < r[0] - .3 || v.currentTime >= r[1] - .05) v.currentTime = r[0] });
+  }
+  const v = $("#vid");
+  v.addEventListener("timeupdate", onTime);
+  v.addEventListener("seeked", onTime);
+}
+const range = () => { const c = clipById(edClip); return edDraft || [c.start, c.end] };
+const absTime = () => { const v = $("#vid"); if (!v) return 0; return edMode === "v" ? edRenderedRange[0] + v.currentTime : v.currentTime };
+function seekAbs(t) {
+  const v = $("#vid"); if (!v) return;
+  if (edMode === "v") {
+    const r = edRenderedRange;
+    if (t < r[0] - 0.05 || t > r[1]) { edMode = "o"; setupPlayer(); const nv = $("#vid"); nv.addEventListener("loadedmetadata", () => { nv.currentTime = t }, {once:true}); return }
+    v.currentTime = t - r[0];
+  } else v.currentTime = t;
+}
+function onTime() {
+  const t = absTime(), r = range(), v = $("#vid");
+  if (edMode === "o" && !v.paused && t >= r[1]) { v.pause(); v.currentTime = r[1] }
+  drawPlayhead(t);
+  let now = null;
+  for (const w of edWords) if (t >= w.s - 0.02 && t < w.e + 0.15) now = w.i;
+  $$(".tr .w.now").forEach(e => { if (+e.dataset.i !== now) e.classList.remove("now") });
+  if (now != null) { const el = $(`.tr .w[data-i="${now}"]`); if (el && !el.classList.contains("now")) { el.classList.add("now"); if (!v.paused) el.scrollIntoView({block:"nearest", behavior:"smooth"}) } }
+}
+
+/* linha do tempo com alças */
+let tlWin = [0, 1];
+function setupTimeline() {
+  const c = clipById(edClip), D = proj.meta.duration;
+  tlWin = [Math.max(0, c.start - 25), Math.min(D, c.end + 25)];
+  drawSel();
+  const tl = $("#tl");
+  const toT = x => { const r = tl.getBoundingClientRect(); return tlWin[0] + Math.min(1, Math.max(0, (x - r.left) / r.width)) * (tlWin[1] - tlWin[0]) };
+  const drag = which => e => {
+    e.stopPropagation(); e.preventDefault();
+    const mv = ev => { const t = toT(ev.clientX), r = range(); edDraft = which === 0 ? [Math.min(t, r[1] - 3), r[1]] : [r[0], Math.max(t, r[0] + 3)]; drawSel(); if (edMode === "o") $("#vid").currentTime = which === 0 ? edDraft[0] : Math.max(edDraft[0], edDraft[1] - 2) };
+    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up); if (edDraft) commitRange(edDraft) };
+    if (edMode === "v") { edMode = "o"; setupPlayer() }
+    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+  };
+  $("#h0").onpointerdown = drag(0); $("#h1").onpointerdown = drag(1);
+  tl.onpointerdown = e => seekAbs(toT(e.clientX));
+}
+function drawWave() {
+  // "forma de onda" a partir da densidade de fala
+  const n = 120, bins = new Array(n).fill(0);
+  for (const w of edWords) { const k = Math.floor((w.s - tlWin[0]) / (tlWin[1] - tlWin[0]) * n); if (k >= 0 && k < n) bins[k] += w.w.length + 2 }
+  const mx = Math.max(1, ...bins);
+  $("#wv").innerHTML = bins.map(b => `<i style="height:${8 + b / mx * 72}%"></i>`).join("");
+}
+function drawSel() {
+  if (!$("#tsel")) return;
+  const r = range(), W = tlWin[1] - tlWin[0], L = (r[0] - tlWin[0]) / W * 100, R = (r[1] - tlWin[0]) / W * 100;
+  $("#tsel").style.cssText = `left:${L}%;width:${R-L}%`;
+  $("#h0").style.left = `calc(${L}% - 7px)`; $("#h1").style.left = `calc(${R}% - 7px)`;
+  $("#ts").textContent = fmt(r[0]); $("#te").textContent = fmt(r[1]); $("#td").textContent = dur(r[1]-r[0]);
+  const c = clipById(edClip); $("#rst").style.visibility = (Math.abs(r[0] - c.orig_start) > .01 || Math.abs(r[1] - c.orig_end) > .01) ? "visible" : "hidden";
+}
+function drawPlayhead(t) { const ph = $("#tph"); if (ph) ph.style.left = ((t - tlWin[0]) / (tlWin[1] - tlWin[0]) * 100) + "%" }
+async function commitRange([s, e]) {
+  try {
+    const c = await patchJSON(`/api/projects/${proj.id}/clips/${edClip}`, {start: +s.toFixed(2), end: +e.toFixed(2)});
+    Object.assign(clipById(edClip), c); edDraft = null;
+    // janela da linha do tempo acompanha se o corte sair dela
+    if (c.start < tlWin[0] + 2 || c.end > tlWin[1] - 2) { setupTimeline(); edWords = await api(`/api/projects/${proj.id}/clips/${edClip}/words?pad=25`); drawWave() }
+    drawSel(); renderTab(); edFooter(); gallerySig = "";
+    if (edMode === "v" && c.stale) setupPlayer();
+  } catch (err) { toast(err.message); edDraft = null; drawSel() }
+}
+function markAt(k) { const t = absTime(), r = range(); commitRange(k === "start" ? [Math.min(t, r[1] - 3), r[1]] : [r[0], Math.max(t, r[0] + 3)]) }
+function resetRange() { const c = clipById(edClip); commitRange([c.orig_start, c.orig_end]) }
+
+/* abas */
+function setTab(t) { edTab = t; store.set("tab", t); renderTab() }
+function renderTab() {
+  if (!edClip) return;
+  const c = clipById(edClip), tc = $("#tabc");
+  $$(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === edTab));
+  if (edTab === "tr") {
+    if (!edWords.length) { tc.innerHTML = `<div class="hint">carregando a transcrição…</div>`; return }
+    const r = range(); let html = "", inC = false;
+    for (const w of edWords) {
+      const inside = w.s >= r[0] - 0.05 && w.e <= r[1] + 0.05;
+      if (inside !== inC) { html += `<span class="cut"></span>`; inC = inside }
+      const fixed = c.fixes && c.fixes[w.i] != null;
+      html += `<span class="w ${inside?"":"out"} ${fixed?"fix":""}" data-i="${w.i}">${w.w ? esc(w.w) : "<s>∅</s>"}</span> `;
+    }
+    tc.innerHTML = `<div class="hint" style="margin-bottom:10px">Clique numa palavra para ir até ela e começar ou terminar o corte ali. <b>Clique duplo</b> corrige a palavra na legenda. As palavras apagadas somem da legenda.</div><div class="tr" id="tr">${html}</div>`;
+    $$("#tr .w").forEach(el => {
+      el.onclick = () => { const w = edWords.find(x => x.i === +el.dataset.i); seekAbs(w.s); showPop(el, w) };
+      el.ondblclick = () => { hidePop(); editWord(el) };
+    });
+    requestAnimationFrame(() => $("#tr .w:not(.out)")?.scrollIntoView({block:"center"}));
+  } else if (edTab === "vis") {
+    const modeNames = {single:"quem fala",split:"dividida",game:"facecam",fit:"inteiro"};
+    tc.innerHTML = `
+      <div class="sect"><h4>Estilo da legenda</h4><div class="styles">${STYLES.map(s => `<div class="sty ${s===c.style?"on":""}" onclick="setClip({style:'${s}'})">${s==="nenhuma" ? `<div class="none">sem legenda</div>` : `<img src="/api/style-preview/${s}.png" alt="">`}<span>${STYLE_NAMES[s]||s}</span></div>`).join("")}</div></div>
+      <div class="sect"><h4>Enquadramento</h4><div class="lays">${LAYOUTS.map(([k,n,svg]) => `<div class="lay ${k===c.layout?"on":""}" onclick="setClip({layout:'${k}'})">${svg}${n}</div>`).join("")}</div>
+        <div class="hint" style="margin-top:8px">${{auto:"Detecta sozinho: segue quem fala, divide a tela com duas pessoas, ou facecam em cima e jogo embaixo.",single:"Recorte vertical seguindo quem está falando.",split:"Duas pessoas: uma em cima, outra embaixo.",game:"Facecam em cima e a tela ou jogo embaixo.",fit:"Vídeo inteiro no meio, com fundo desfocado."}[c.layout]}${c.modes ? `<br>Último render usou: ${c.modes.map(m => modeNames[m]||m).join(", ")}.` : ""}</div></div>
+      <div class="sect"><h4>Título na tela</h4><label class="switch"><input type="checkbox" ${c.show_title?"checked":""} onchange="setClip({show_title:this.checked})"><i></i>Mostrar o título no topo nos 3 primeiros segundos</label></div>`;
+  } else {
+    tc.innerHTML = `
+      <div class="sect"><h4>Título</h4><input type="text" id="pt" value="${esc(c.title)}" style="width:100%" maxlength="90"></div>
+      <div class="sect"><h4>Texto do post</h4><textarea id="pc" rows="5">${esc(c.caption||"")}</textarea>
+        <div style="display:flex;gap:8px;margin-top:8px"><button class="btn sm" onclick="copyText($('#pt').value + '\\n\\n' + $('#pc').value)">${I.copy}Copiar título + texto</button><button class="btn sm ghost" onclick="copyText($('#pc').value)">Copiar só o texto</button></div></div>
+      <div class="sect"><h4>Por que a IA escolheu</h4><div class="info"><b>Nota ${c.score}</b> · ${esc(c.why)}<br><br>Gancho: “${esc(c.hook)}”</div></div>`;
+    $("#pt").onchange = e => setClip({title: e.target.value.trim()}, true);
+    $("#pc").onchange = e => setClip({caption: e.target.value}, true);
+  }
+}
+async function setClip(body, quiet) {
+  try {
+    const c = await patchJSON(`/api/projects/${proj.id}/clips/${edClip}`, body); Object.assign(clipById(edClip), c); gallerySig = "";
+    if (body.title) $("#edtitle").textContent = c.title;
+    if (!quiet) renderTab(); else toast("Salvo");
+    edFooter();
+    if (c.stale && edMode === "v" && !$(".player .note")) setupPlayer();
+  } catch (e) { toast(e.message) }
+}
+function copyText(t) { navigator.clipboard.writeText(t.trim()); toast("Copiado") }
+
+/* menu flutuante da palavra */
+function showPop(el, w) {
+  $$(".tr .w.sel").forEach(e => e.classList.remove("sel")); el.classList.add("sel");
+  const p = $("#pop"), r = el.getBoundingClientRect();
+  p.innerHTML = `<button onclick="popStart(${w.s})">⇤ Começar aqui</button><button onclick="popEnd(${w.e})">Terminar aqui ⇥</button><button onclick="popEdit(${w.i})">✎ Corrigir</button>`;
+  p.classList.add("on");
+  p.style.left = Math.min(innerWidth - p.offsetWidth - 10, Math.max(10, r.left + r.width/2 - p.offsetWidth/2)) + "px";
+  p.style.top = Math.max(10, r.top - p.offsetHeight - 8) + "px";
+}
+function hidePop() { $("#pop").classList.remove("on"); $$(".tr .w.sel").forEach(e => e.classList.remove("sel")) }
+function popStart(s) { hidePop(); const r = range(); if (s >= r[1] - 3) return toast("Precisa começar antes do fim"); commitRange([Math.max(0, s - 0.1), r[1]]) }
+function popEnd(e) { hidePop(); const r = range(); if (e <= r[0] + 3) return toast("Precisa terminar depois do início"); commitRange([r[0], e + 0.3]) }
+function popEdit(i) { hidePop(); const el = $(`.tr .w[data-i="${i}"]`); if (el) editWord(el) }
+addEventListener("pointerdown", e => { if (!e.target.closest("#pop") && !e.target.closest(".tr .w")) hidePop() });
+addEventListener("scroll", hidePop, true);
+function editWord(el) {
+  const i = +el.dataset.i, w = edWords.find(x => x.i === i);
+  const inp = document.createElement("input"); inp.type = "text"; inp.value = w.w; inp.size = Math.max(3, w.w.length + 1);
+  el.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return; done = true;
+    const v = inp.value.trim();
+    if (save && v !== w.w) { w.w = v; const c = clipById(edClip); c.fixes = c.fixes || {}; c.fixes[i] = v; await setClip({word_edits: {[i]: v}}, true) }
+    renderTab();
+  };
+  inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false) };
+  inp.oninput = () => inp.size = Math.max(3, inp.value.length + 1);
+  inp.onblur = () => finish(true);
+}
+
+/* rodapé do editor */
+function edFooter() {
+  if (!edClip) return;
+  const c = clipById(edClip), busy = BUSY.includes(c.status);
+  $("#edst").innerHTML = busy ? `<span class="spin" style="color:var(--acc)"></span>${c.status === "renderizando" ? `renderizando ${Math.round((c.progress||0)*100)}%` : c.status === "analisando" ? "enquadrando…" : "na fila…"}`
+    : c.status === "erro" ? `<span style="color:var(--bad)">erro: ${esc((c.error||"").slice(0,120))}</span>`
+    : c.stale ? `<span style="color:var(--warn)">● alterações não renderizadas</span>`
+    : c.file ? `<span style="color:var(--good)">● pronto</span>` : "ainda não renderizado";
+  $("#edbtns").innerHTML = `${c.file ? `<a class="btn" href="/media/${proj.id}/renders/${c.file}" download="${esc(c.title.replace(/[\\/:*?"<>|]/g,""))}.mp4">${I.dl}Baixar</a>` : ""}
+    <button class="btn ${!c.file || c.stale ? "pri" : ""}" onclick="renderCur()" ${busy?"disabled":""}>${I.film}${c.file ? "Renderizar de novo" : "Renderizar"}</button>`;
+}
+async function renderCur() {
+  await postJSON(`/api/projects/${proj.id}/clips/${edClip}/render`);
+  const c = clipById(edClip); c.status = "na fila"; c.stale = false; gallerySig = "";
+  edFooter(); $(".player .note")?.remove();
+  clearTimeout(timer); timer = setTimeout(loadProject, 600);
+}
+function edSync() {
+  const c = clipById(edClip); if (!c) return closeEditor();
+  edFooter();
+  if (c.file && lastFile[c.id] !== c.file && !BUSY.includes(c.status)) { lastFile[c.id] = c.file; const v = $("#vid"); if (!v || v.paused) { edMode = "v"; setupPlayer() } toast("Render pronto ✓") }
+}
+
+/* teclado */
+addEventListener("keydown", e => {
+  if (e.target.matches("input,textarea,[contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "Escape") { if ($("#modal").classList.contains("on")) return closeModal(); if ($("#pop").classList.contains("on")) return hidePop(); return closeEditor() }
+  if (!edClip) return;
+  const v = $("#vid"), k = e.key.toLowerCase();
+  if (k === " ") { if (e.target.tagName === "VIDEO") return; e.preventDefault(); v && (v.paused ? v.play() : v.pause()) }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); seekAbs(absTime() + (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 5 : 1)) }
+  else if (k === "i") markAt("start");
+  else if (k === "o") markAt("end");
+  else if (k === "j") edNav(-1);
+  else if (k === "k") edNav(1);
+  else if (k === "v") setMode(edMode === "v" ? "o" : "v");
+  else if (k === "r") { const c = clipById(edClip); if (!BUSY.includes(c.status)) renderCur() }
+});
+
+/* início */
 (async () => {
   STYLES = await api("/api/styles");
-  go(location.hash.slice(1) || null);
+  route();
+  setInterval(() => { if (!document.hidden) loadList() }, 5000);
 })();
 </script>
 </body>
