@@ -1,0 +1,112 @@
+"""Usa o Claude (via `claude -p`, pela assinatura) para escolher cortes e revisar legendas."""
+import json
+import re
+import subprocess
+import tempfile
+
+from . import config
+
+SYSTEM = ("Você é um editor sênior de vídeos curtos (TikTok, Reels, Shorts) no Brasil. "
+          "Responde sempre só com JSON válido, sem texto antes ou depois.")
+
+
+def ask_claude(prompt: str, model: str, timeout=900) -> str:
+    cmd = [config.CLAUDE, "-p", "--model", model, "--tools", "", "--strict-mcp-config",
+           "--disable-slash-commands", "--setting-sources", "", "--no-session-persistence",
+           "--system-prompt", SYSTEM, "--output-format", "json"]
+    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout,
+                       cwd=tempfile.gettempdir())
+    if r.returncode != 0:
+        raise RuntimeError(f"claude falhou: {(r.stderr or r.stdout)[-1500:]}")
+    out = json.loads(r.stdout)
+    if out.get("is_error"):
+        raise RuntimeError(f"claude: {out.get('result')}")
+    return out["result"]
+
+
+def parse_json(text: str):
+    text = text.strip()
+    m = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if m:
+        text = m.group(1)
+    start = min([i for i in (text.find("["), text.find("{")) if i >= 0])
+    return json.loads(text[start:])
+
+
+def fmt_t(t):
+    return f"{int(t // 60)}:{t % 60:04.1f}"
+
+
+SELECT_PROMPT = """Abaixo está a transcrição de um vídeo ({kind}) com duração de {dur}.
+Cada linha começa com o tempo em segundos: [segundos] fala.
+
+Sua tarefa: escolher os {n} MELHORES trechos para virar vídeos curtos verticais, cada um com {min_s} a {max_s} segundos.
+
+Critérios (nessa ordem de importância):
+1. GANCHO: os primeiros 3 segundos precisam prender. Comece numa frase forte (pergunta, afirmação polêmica, número, revelação, "o problema é que..."). Nunca comece com "então", "é", "tipo", "e aí", cumprimentos ou contexto morno: pule para a frase forte.
+2. HISTÓRIA COMPLETA: o trecho se entende sozinho, sem ter visto o resto do vídeo, e tem começo, desenvolvimento e um fechamento (conclusão, punchline, revelação). Nunca termine no meio de uma ideia ou de uma frase.
+3. EMOÇÃO / VALOR: humor, surpresa, polêmica, história pessoal forte, dado chocante, conselho prático que vale compartilhar.
+4. Trechos diferentes entre si: nada de dois cortes sobre a mesma coisa. Não se sobrepõem.
+{extra}
+Regras de tempo:
+- "start" é o segundo exato do início da primeira frase do corte e "end" o fim da última (use os tempos da transcrição).
+- Para chegar no fim da ideia, pode passar um pouco do limite de duração; não corte a conclusão.
+
+Responda com um array JSON, do melhor para o pior:
+[{{"start": 123.4, "end": 178.9, "score": 0-100 (potencial de viralizar, seja exigente: 90+ só se for excepcional), "title": "título curto e chamativo para a capa (até 60 caracteres)", "hook": "a primeira frase do corte, como foi dita", "why": "por que funciona, em uma frase", "caption": "legenda para postar com 2-4 hashtags"}}]
+
+TRANSCRIÇÃO:
+{transcript}"""
+
+
+def select_clips(segments, duration, n=10, min_s=25, max_s=75, instructions="", kind="podcast/conversa"):
+    lines = "\n".join(f"[{s['s']:.1f}] {s['text']}" for s in segments)
+    extra = f"\nPedido específico do usuário (prioridade máxima): {instructions}\n" if instructions.strip() else ""
+    prompt = SELECT_PROMPT.format(kind=kind, dur=fmt_t(duration), n=n, min_s=min_s, max_s=max_s,
+                                  extra=extra, transcript=lines)
+    clips = parse_json(ask_claude(prompt, config.CLAUDE_SELECT_MODEL))
+    return [c for c in clips if isinstance(c, dict) and "start" in c and "end" in c]
+
+
+def snap_clip(clip, words, duration):
+    """Ajusta início/fim às palavras reais: começa no início de uma palavra, termina no fim de uma."""
+    s, e = float(clip["start"]), float(clip["end"])
+    # primeira palavra que começa a partir de (s - 0.3)
+    i0 = next((i for i, w in enumerate(words) if w["s"] >= s - 0.3), 0)
+    # última palavra que termina até (e + 0.6)
+    i1 = max((i for i, w in enumerate(words) if w["e"] <= e + 0.6), default=len(words) - 1)
+    if i1 < i0:
+        i1 = i0
+    # se o fim cai no meio de frase, estende até a pontuação mais próxima (máx. 6 s)
+    j = i1
+    while j < len(words) - 1 and not re.search(r"[.!?…]$", words[j]["w"]) and words[j]["e"] - words[i1]["e"] < 6:
+        j += 1
+    if re.search(r"[.!?…]$", words[j]["w"]):
+        i1 = j
+    start = max(0.0, words[i0]["s"] - 0.12)
+    end = min(duration, words[i1]["e"] + 0.35)
+    return start, end
+
+
+FIX_PROMPT = """Estas são legendas de cortes de vídeo transcritas automaticamente em português do Brasil.
+Corrija SOMENTE erros reais de transcrição: palavras trocadas por outras parecidas no som, nomes próprios e marcas escritos errado, acentuação e ortografia.
+Não reescreva o jeito de falar, não troque gírias, não corrija concordância falada, não junte nem divida palavras.
+
+Cada corte vem como lista "índice:palavra". Responda com JSON:
+{{"<id do corte>": [[índice, "palavra corrigida"], ...]}}
+Inclua só as palavras que mudaram. Se nada mudou num corte, devolva lista vazia.
+
+Contexto do vídeo: {title}
+
+{blocks}"""
+
+
+def fix_captions(clips_words: dict, title=""):
+    """clips_words: {clip_id: [palavra, ...]} → {clip_id: {índice: nova}}"""
+    blocks = "\n\n".join(f"### {cid}\n" + " ".join(f"{i}:{w}" for i, w in enumerate(ws))
+                         for cid, ws in clips_words.items())
+    res = parse_json(ask_claude(FIX_PROMPT.format(title=title, blocks=blocks), config.CLAUDE_FIX_MODEL))
+    out = {}
+    for cid, fixes in res.items():
+        out[cid] = {int(i): str(w) for i, w in fixes if str(w).strip()}
+    return out

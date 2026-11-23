@@ -1,0 +1,147 @@
+"""Orquestra um projeto: entrada → transcrição → escolha dos cortes → renderização."""
+import json
+import time
+import uuid
+from pathlib import Path
+
+from . import ai, config, ingest, reframe, render
+
+
+def pdir(pid) -> Path:
+    return config.DATA / pid
+
+
+def load(pid) -> dict:
+    return json.loads((pdir(pid) / "project.json").read_text())
+
+
+def save(p: dict):
+    p["updated"] = time.time()
+    tmp = pdir(p["id"]) / "project.json.tmp"
+    tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1))
+    tmp.replace(pdir(p["id"]) / "project.json")
+
+
+def create(source: str, opts: dict) -> dict:
+    pid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+    pdir(pid).mkdir(parents=True)
+    p = {"id": pid, "source": source, "title": source, "status": "fila", "step": "",
+         "progress": 0, "error": None, "opts": opts, "clips": [], "created": time.time()}
+    save(p)
+    return p
+
+
+def step(p, name, progress=None):
+    p["status"], p["step"] = "processando", name
+    if progress is not None:
+        p["progress"] = progress
+    save(p)
+
+
+def clip_words(words, start, end, fixes=None):
+    out = []
+    for i, w in enumerate(words):
+        if w["s"] >= start - 0.05 and w["e"] <= end + 0.05:
+            txt = (fixes or {}).get(str(i), w["w"])
+            out.append({"i": i, "w": txt, "s": round(w["s"] - start, 3), "e": round(w["e"] - start, 3)})
+    return out
+
+
+def process(pid):
+    """Da entrada até a lista de cortes sugeridos (sem renderizar)."""
+    p = load(pid)
+    d = pdir(pid)
+    try:
+        if not (d / "source.mp4").exists():
+            step(p, "baixando o vídeo", 0.02)
+            if p["source"].startswith("http"):
+                p["title"] = ingest.download(p["source"], d)
+            else:
+                ingest.import_file(Path(p["source"]), d)
+                p["title"] = Path(p["source"]).stem
+        p["meta"] = ingest.probe(d / "source.mp4")
+        if not (d / "words.json").exists():
+            step(p, "transcrevendo o áudio", 0.15)
+            ingest.extract_audio(d)
+            ingest.transcribe(d, p["opts"].get("language", "pt"))
+        words = json.loads((d / "words.json").read_text())
+        segments = json.loads((d / "segments.json").read_text())
+
+        step(p, "a IA está escolhendo os melhores trechos", 0.6)
+        o = p["opts"]
+        clips = ai.select_clips(segments, p["meta"]["duration"], n=int(o.get("count", 10)),
+                                min_s=int(o.get("min_s", 25)), max_s=int(o.get("max_s", 75)),
+                                instructions=o.get("instructions", ""))
+        out = []
+        for n, c in enumerate(clips):
+            s, e = ai.snap_clip(c, words, p["meta"]["duration"])
+            if e - s < 5 or any(s < x["end"] - 1 and e > x["start"] + 1 for x in out):
+                continue
+            out.append({"id": f"c{n + 1:02d}", "start": round(s, 2), "end": round(e, 2),
+                        "orig_start": round(s, 2), "orig_end": round(e, 2),
+                        "score": int(c.get("score", 0)), "title": c.get("title", ""),
+                        "hook": c.get("hook", ""), "why": c.get("why", ""), "caption": c.get("caption", ""),
+                        "style": o.get("style", "classico"), "layout": "auto", "show_title": False,
+                        "fixes": {}, "status": "sugerido", "file": None})
+
+        step(p, "revisando as legendas", 0.8)
+        try:
+            cw = {c["id"]: [w["w"] for w in clip_words(words, c["start"], c["end"])] for c in out}
+            idx = {c["id"]: [w["i"] for w in clip_words(words, c["start"], c["end"])] for c in out}
+            fixes = ai.fix_captions(cw, p["title"])
+            for c in out:
+                c["fixes"] = {str(idx[c["id"]][i]): w for i, w in fixes.get(c["id"], {}).items()
+                              if i < len(idx[c["id"]])}
+        except Exception as ex:          # revisão é um bônus; não derruba o projeto
+            print("revisão de legendas falhou:", ex)
+
+        p["clips"] = out
+        p["status"], p["step"], p["progress"] = "pronto", "", 1
+        save(p)
+    except Exception as ex:
+        p["status"], p["error"] = "erro", str(ex)
+        save(p)
+        raise
+
+
+def render_clip(pid, cid, on_progress=None):
+    p = load(pid)
+    d = pdir(pid)
+    c = next(x for x in p["clips"] if x["id"] == cid)
+    meta = p["meta"]
+    words = json.loads((d / "words.json").read_text())
+    (d / "renders").mkdir(exist_ok=True)
+
+    def setc(**kw):
+        q = load(pid)
+        for x in q["clips"]:
+            if x["id"] == cid:
+                x.update(kw)
+        save(q)
+
+    try:
+        setc(status="analisando", progress=0)
+        samples = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
+        shots = reframe.plan(samples, meta["width"], meta["height"], c.get("layout", "auto"))
+        setc(status="renderizando", progress=0, modes=sorted({s["mode"] for s in shots}))
+        out = d / "renders" / f"{cid}-{int(time.time())}.mp4"
+        cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
+        last = [0.0]
+
+        def prog(x):
+            if x - last[0] > 0.05:
+                last[0] = x
+                setc(progress=round(x, 2))
+                if on_progress:
+                    on_progress(x)
+
+        render.render(d / "source.mp4", meta["width"], meta["height"], c["start"], c["end"], shots, cwords,
+                      out, style=c.get("style", "classico"),
+                      title=c["title"] if c.get("show_title") else None, progress=prog)
+        old = c.get("file")
+        setc(status="renderizado", progress=1, file=out.name, rendered_at=time.time())
+        if old and (d / "renders" / old).exists():
+            (d / "renders" / old).unlink()
+    except Exception as ex:
+        setc(status="erro", error=str(ex))
+        raise
