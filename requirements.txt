@@ -1,0 +1,7 @@
+fastapi==0.165.0
+mediapipe==1.2.3
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+python-multipart==0.0.34
+uvicorn==0.54.0
