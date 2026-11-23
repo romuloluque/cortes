@@ -61,14 +61,19 @@ def process(pid):
     d = pdir(pid)
     try:
         if not (d / "source.mp4").exists():
-            step(p, "baixando o vídeo", 0.0)
+            a, b = p["opts"].get("cut_from"), p["opts"].get("cut_to")
+            sec = (a or 0.0, b) if (a or b) else None
+            step(p, "baixando o vídeo" if p["source"].startswith("http") else "preparando o vídeo", 0.0)
             if p["source"].startswith("http"):
                 if p["title"] == p["source"]:
                     p["title"] = ingest.video_title(p["source"])
                     save(p)
-                ingest.download(p["source"], d, lambda x: throttle(p, "baixando o vídeo", x))
+                ingest.download(p["source"], d, lambda x: throttle(p, "baixando o vídeo", x), section=sec)
             else:
                 ingest.import_file(Path(p["source"]), d)
+                if sec:
+                    step(p, "cortando o trecho", 0.5)
+                    ingest.trim_source(d, *sec)
         p["meta"] = ingest.probe(d / "source.mp4")
         if not (d / "words.json").exists():
             step(p, "transcrevendo o áudio", 0.0)

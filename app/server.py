@@ -10,7 +10,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, pipeline
+from . import config, ingest, pipeline
 from .captions import STYLES
 
 app = FastAPI()
@@ -79,8 +79,15 @@ def projects():
 @app.post("/api/projects")
 async def new_project(url: str = Form(""), file: UploadFile | None = File(None), count: int = Form(10),
                       min_s: int = Form(25), max_s: int = Form(75), instructions: str = Form(""),
-                      style: str = Form("classico")):
-    opts = {"count": count, "min_s": min_s, "max_s": max_s, "instructions": instructions, "style": style}
+                      style: str = Form("classico"), cut_from: str = Form(""), cut_to: str = Form("")):
+    try:
+        a, b = ingest.parse_time(cut_from), ingest.parse_time(cut_to)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if a is not None and b is not None and b - a < 10:
+        raise HTTPException(400, "o trecho precisa ter pelo menos 10 segundos (o fim vem depois do início)")
+    opts = {"count": count, "min_s": min_s, "max_s": max_s, "instructions": instructions, "style": style,
+            "cut_from": a, "cut_to": b}
     if file and file.filename:
         p = pipeline.create(file.filename, opts)
         dst = pipeline.pdir(p["id"]) / ("upload" + Path(file.filename).suffix.lower())

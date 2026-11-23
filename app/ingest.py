@@ -45,7 +45,7 @@ def _stream(cmd, pattern, on_progress):
         raise RuntimeError(f"{Path(cmd[0]).name} falhou:\n{''.join(tail)[-2000:]}")
 
 
-def download(url: str, pdir: Path, on_progress=None):
+def download(url: str, pdir: Path, on_progress=None, section=None):
     """Baixa até 1080p (vídeo e áudio separados; o progresso soma os dois)."""
     part = {"n": 0, "last": 0.0}
 
@@ -56,7 +56,11 @@ def download(url: str, pdir: Path, on_progress=None):
         if on_progress:
             on_progress(min(1.0, x * 0.95 if part["n"] == 0 else 0.95 + x * 0.05))
 
-    _stream([config.YTDLP, "--no-warnings", "--no-playlist", "--newline",
+    extra = []
+    if section:                                   # baixa só o trecho pedido
+        a, b = section
+        extra = ["--download-sections", f"*{a:.0f}-{b:.0f}" if b else f"*{a:.0f}-inf"]
+    _stream([config.YTDLP, "--no-warnings", "--no-playlist", "--newline", *extra,
              "--progress-template", "download:PCT %(progress._percent_str)s",
              "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b",
              "--merge-output-format", "mp4", "-o", str(pdir / "source.%(ext)s"), url],
@@ -65,6 +69,30 @@ def download(url: str, pdir: Path, on_progress=None):
         src = next(f for f in pdir.glob("source.*") if not f.name.endswith((".part", ".ytdl")))
         run([config.FFMPEG, "-v", "error", "-y", "-i", str(src), "-c", "copy", str(pdir / "source.mp4")])
         src.unlink()
+
+
+def parse_time(txt) -> float | None:
+    """'1:02:03', '62:03', '3723' ou '' → segundos (None se vazio)."""
+    txt = str(txt or "").strip().replace(",", ".")
+    if not txt:
+        return None
+    parts = txt.split(":")
+    if len(parts) > 3 or not all(re.fullmatch(r"\d+(\.\d+)?", x) for x in parts):
+        raise ValueError(f"tempo inválido: {txt!r} (use 1:02:03, 62:03 ou 3723)")
+    sec = 0.0
+    for x in parts:
+        sec = sec * 60 + float(x)
+    return sec
+
+
+def trim_source(pdir: Path, start: float, end: float | None):
+    """Corta source.mp4 para o trecho [start, end] sem recodificar."""
+    src, tmp = pdir / "source.mp4", pdir / "source.trim.mp4"
+    cmd = [config.FFMPEG, "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", str(src)]
+    if end:
+        cmd += ["-t", f"{end - start:.3f}"]
+    run(cmd + ["-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(tmp)])
+    tmp.replace(src)
 
 
 def import_file(path: Path, pdir: Path):
