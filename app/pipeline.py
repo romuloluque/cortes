@@ -151,7 +151,14 @@ def render_clip(pid, cid, on_progress=None):
             np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
                                                            meta["width"], meta["height"])))
         analysis["gray"] = analysis["gray"] + list(np.load(stills))
-        shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"))
+        fc = d / "facecam.json"
+        if not fc.exists():                      # uma vez por projeto: a facecam não muda de lugar
+            setc(status="analisando", progress=0.5)
+            face = reframe.find_facecam(d / "source.mp4", meta["duration"], meta["width"], meta["height"])
+            box = reframe.facecam_box(list(np.load(stills)), face, meta["width"], meta["height"]) if face else None
+            fc.write_text(json.dumps({"face": face, "box": box}))
+        facecam = json.loads(fc.read_text())
+        shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
         setc(status="renderizando", progress=0, modes=sorted({s["mode"] for s in shots}))
         out = d / "renders" / f"{cid}-{int(time.time())}.mp4"
         cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
