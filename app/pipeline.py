@@ -2,6 +2,8 @@
 import json
 import time
 import uuid
+
+import numpy as np
 from pathlib import Path
 
 from . import ai, config, ingest, reframe, render
@@ -58,7 +60,6 @@ def process(pid):
                 p["title"] = ingest.download(p["source"], d)
             else:
                 ingest.import_file(Path(p["source"]), d)
-                p["title"] = Path(p["source"]).stem
         p["meta"] = ingest.probe(d / "source.mp4")
         if not (d / "words.json").exists():
             step(p, "transcrevendo o áudio", 0.15)
@@ -121,8 +122,13 @@ def render_clip(pid, cid, on_progress=None):
 
     try:
         setc(status="analisando", progress=0)
-        samples = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
-        shots = reframe.plan(samples, meta["width"], meta["height"], c.get("layout", "auto"))
+        analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
+        stills = d / "stills.npy"
+        if not stills.exists():
+            np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
+                                                           meta["width"], meta["height"])))
+        analysis["gray"] = analysis["gray"] + list(np.load(stills))
+        shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"))
         setc(status="renderizando", progress=0, modes=sorted({s["mode"] for s in shots}))
         out = d / "renders" / f"{cid}-{int(time.time())}.mp4"
         cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))

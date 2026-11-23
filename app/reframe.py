@@ -40,29 +40,136 @@ def _frames(src, start, dur, w, h):
     p.wait()
 
 
+def _image_landmarker():
+    opts = vision.FaceLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=str(config.FACE_MODEL)),
+        running_mode=vision.RunningMode.IMAGE, num_faces=2, min_face_detection_confidence=0.4)
+    return vision.FaceLandmarker.create_from_options(opts)
+
+
+def _faces_from(res, ox=0.0, oy=0.0, sx=1.0, sy=1.0):
+    """Converte landmarks (normalizados no recorte) para coordenadas normalizadas do quadro."""
+    faces = []
+    for pts in res.face_landmarks:
+        xs = np.array([p.x for p in pts]) * sx + ox
+        ys = np.array([p.y for p in pts]) * sy + oy
+        fx0, fx1, fy0, fy1 = xs.min(), xs.max(), ys.min(), ys.max()
+        fh = max(fy1 - fy0, 1e-4)
+        mouth = abs(pts[14].y - pts[13].y) * sy / fh      # abertura dos lábios
+        faces.append({"cx": float((fx0 + fx1) / 2), "cy": float((fy0 + fy1) / 2),
+                      "w": float(fx1 - fx0), "h": float(fh), "mouth": float(mouth)})
+    return faces
+
+
+# Recortes onde procurar rostos pequenos (facecam): grade 3×2 com sobreposição, em frações do quadro
+TILES = [(x, y, 0.42, 0.6) for y in (0.0, 0.4) for x in (0.0, 0.29, 0.58)]
+TILE_EVERY = 5            # procura em recortes a cada 5 amostras (facecam quase não se move)
+
+
+def _tile_faces(lm, big):
+    H, W = big.shape[:2]
+    found = []
+    for tx, ty, tw, th in TILES:
+        x0, y0, x1, y1 = int(tx * W), int(ty * H), int((tx + tw) * W), int((ty + th) * H)
+        crop = np.ascontiguousarray(big[y0:y1, x0:x1])
+        res = lm.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop))
+        for f in _faces_from(res, tx, ty, tw, th):
+            if not any(abs(f["cx"] - g["cx"]) < 0.03 and abs(f["cy"] - g["cy"]) < 0.05 for g in found):
+                found.append(f)
+    return found
+
+
 def analyze(src, start, end, src_w, src_h):
-    """Amostra o trecho e devolve [{t, cut, faces:[{cx,cy,w,h,mouth}]}] (coordenadas normalizadas)."""
-    w = AN_W
-    h = int(round(src_h * w / src_w / 2) * 2)
-    samples, prev = [], None
-    with _landmarker() as lm:
-        for i, rgb in enumerate(_frames(src, start, end - start, w, h)):
+    """Amostra o trecho. Devolve {"samples": [{t, cut, faces}], "gray": [quadros p/ achar bordas]}."""
+    BW = 960                                     # resolução para recortes e bordas
+    bh = int(round(src_h * BW / src_w / 2) * 2)
+    h = int(round(src_h * AN_W / src_w / 2) * 2)
+    samples, grays, prev, carry, carry_t = [], [], None, [], 0.0
+    with _landmarker() as lm, _image_landmarker() as ilm:
+        for i, big in enumerate(_frames(src, start, end - start, BW, bh)):
             t = i / AN_FPS
+            rgb = cv2.resize(big, (AN_W, h), interpolation=cv2.INTER_AREA)
             small = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (64, 36)).astype(np.float32)
             cut = prev is not None and float(np.mean(np.abs(small - prev))) > 22
             prev = small
             res = lm.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)),
                                       int(t * 1000))
-            faces = []
-            for pts in res.face_landmarks:
-                xs = np.array([p.x for p in pts]); ys = np.array([p.y for p in pts])
-                fx0, fx1, fy0, fy1 = xs.min(), xs.max(), ys.min(), ys.max()
-                fh = max(fy1 - fy0, 1e-3)
-                mouth = abs(pts[14].y - pts[13].y) / fh      # abertura dos lábios
-                faces.append({"cx": float((fx0 + fx1) / 2), "cy": float((fy0 + fy1) / 2),
-                              "w": float(fx1 - fx0), "h": float(fh), "mouth": float(mouth)})
+            faces = _faces_from(res)
+            if not faces:
+                if i % TILE_EVERY == 0:
+                    found = _tile_faces(ilm, big)
+                    if found:
+                        carry, carry_t = [dict(f, mouth=0.0) for f in found], t
+                if carry and t - carry_t < 4.0:      # facecam não sai do lugar
+                    faces = [dict(f, small=True) for f in carry]
+            if i % 8 == 0 and len(grays) < 40:
+                grays.append(cv2.cvtColor(big, cv2.COLOR_RGB2GRAY))
             samples.append({"t": t, "cut": cut, "faces": faces})
-    return samples
+    return {"samples": samples, "gray": grays}
+
+
+def overlay_box(grays, face, src_w, src_h):
+    """Acha o retângulo da facecam: bordas retas que ficam paradas enquanto o jogo se mexe.
+    face em coordenadas normalizadas. Devolve [x, y, w, h] em pixels da fonte ou None."""
+    if len(grays) < 4:
+        return None
+    H, W = grays[0].shape
+    acc = np.zeros((H, W), np.float32)
+    for g in grays:
+        acc += cv2.Canny(g, 60, 160) > 0
+    persist = acc / len(grays) > 0.75            # aresta presente em 75% dos quadros
+    fx, fy = int(face["cx"] * W), int(face["cy"] * H)
+    fw, fh = max(8, int(face["w"] * W)), max(8, int(face["h"] * H))
+    ys0, ys1 = max(0, fy - fh), min(H, fy + fh)     # faixa vertical em volta do rosto
+    xs0, xs1 = max(0, fx - fw), min(W, fx + fw)
+
+    stack = np.stack(grays).astype(np.float32)
+    motion = stack.std(axis=0)                   # quanto cada pixel muda (jogo muda muito)
+
+    def is_border(inside, outside):
+        if outside.size == 0:
+            return True
+        return outside.mean() > inside.mean() * 1.4 + 4
+
+    def scan_cols(rng, step):
+        for x in rng:
+            if persist[ys0:ys1, max(0, x - 1):x + 2].any(axis=1).mean() > 0.8:
+                if step < 0:
+                    ins, out = motion[ys0:ys1, x + 3:x + 12], motion[ys0:ys1, max(0, x - 12):max(0, x - 3)]
+                else:
+                    ins, out = motion[ys0:ys1, max(0, x - 12):max(0, x - 3)], motion[ys0:ys1, x + 3:x + 12]
+                if is_border(ins, out):
+                    return x
+        return None
+
+    def scan_rows(rng, step, xs0, xs1):
+        for y in rng:
+            if persist[max(0, y - 1):y + 2, xs0:xs1].any(axis=0).mean() > 0.8:
+                if step < 0:
+                    ins, out = motion[y + 3:y + 12, xs0:xs1], motion[max(0, y - 12):max(0, y - 3), xs0:xs1]
+                else:
+                    ins, out = motion[max(0, y - 12):max(0, y - 3), xs0:xs1], motion[y + 3:y + 12, xs0:xs1]
+                if is_border(ins, out):
+                    return y
+        return None
+
+    left = scan_cols(range(fx - fw, -1, -1), -1)
+    right = scan_cols(range(fx + fw, W), 1)
+    left = 0 if left is None else left
+    right = W if right is None else right
+    # cima/baixo: testa na largura toda da facecam (no meio fica o corpo da pessoa, que se mexe)
+    m = max(6, (right - left) // 12)
+    top = scan_rows(range(fy - fh, -1, -1), -1, left + m, right - m)
+    bottom = scan_rows(range(fy + fh, H), 1, left + m, right - m)
+    top = 0 if top is None else top
+    bottom = H if bottom is None else bottom
+    bw, bh = right - left, bottom - top
+    # aceitável: contém o rosto com folga e não é a tela inteira
+    if bw < fw * 1.8 or bh < fh * 1.5 or bw * bh > 0.5 * W * H:
+        return None
+    pad = 3
+    s = src_w / W
+    return [float((left + pad) * s), float((top + pad) * s), float((bw - 2 * pad) * s), float((bh - 2 * pad) * s)]
 
 
 def _tracks(shot):
@@ -114,10 +221,51 @@ def _smooth_x(xs, still_tol=0.035):
     return out
 
 
-def plan(samples, src_w, src_h, layout="auto"):
+def _game_shot(samples, grays, src_w, src_h, faces):
+    """Facecam em cima (proporção da própria facecam), jogo embaixo."""
+    face = {k: float(np.median([f[k] for f in faces])) for k in ("cx", "cy", "w", "h")}
+    cam = overlay_box(grays, face, src_w, src_h)
+    if cam is None:                                   # sem borda: caixa em volta do rosto
+        cw = min(src_w, face["w"] * src_w * 3.2)
+        ch = cw * 0.62
+        cam = [float(np.clip(face["cx"] * src_w - cw / 2, 0, src_w - cw)),
+               float(np.clip(face["cy"] * src_h - ch * 0.45, 0, src_h - ch)), float(cw), float(ch)]
+    # altura do painel conforme a proporção da facecam (entre 1/4 e 1/2 da tela)
+    cam_h = int(np.clip(1080 * cam[3] / cam[2], 480, 900)) // 2 * 2
+    target = 1080 / cam_h
+    x, y, w, h = cam
+    if w / h > target:                                # facecam mais larga: corta as laterais
+        nw = h * target; x += (w - nw) / 2; w = nw
+    else:
+        nh = w / target; y += (h - nh) / 2; h = nh
+    scr_h = 1920 - cam_h
+    gw = min(src_w, src_h * 1080 / scr_h)
+    # tela: centraliza o jogo, mas puxa para longe da facecam
+    gx = (src_w - gw) / 2
+    return {"mode": "game", "cam": [x, y, w, h], "cam_h": cam_h,
+            "screen": [float(gx), 0.0, float(gw), float(src_h)],
+            "t0": 0.0, "t1": samples[-1]["t"] + 1 / AN_FPS}
+
+
+def plan(analysis, src_w, src_h, layout="auto"):
     """Converte a análise num plano de shots com caixas em pixels da fonte."""
+    samples, grays = analysis["samples"], analysis.get("gray", [])
     if not samples:
         return []
+    small = [f for s in samples for f in s["faces"] if f.get("small")]
+    if layout == "game" or (layout == "auto" and len(small) > 0.35 * len(samples)):
+        faces = small or [f for s in samples for f in s["faces"]]
+        # o rosto que mais aparece no mesmo lugar é a facecam (descarta personagens do jogo)
+        groups = {}
+        for f in faces:
+            groups.setdefault((round(f["cx"] / 0.06), round(f["cy"] / 0.08)), []).append(f)
+        if groups:
+            key = max(groups, key=lambda k: len(groups[k]))
+            faces = [f for f in faces if abs(round(f["cx"] / 0.06) - key[0]) <= 1
+                     and abs(round(f["cy"] / 0.08) - key[1]) <= 1]
+        if faces:
+            # usa o rosto mais frequente (mediana da posição)
+            return [_game_shot(samples, grays, src_w, src_h, faces)]
     # divide em cenas pelas trocas de câmera (mínimo de 0.4 s entre trocas)
     bounds, last = [0], 0
     for i, s in enumerate(samples):
@@ -144,9 +292,7 @@ def plan(samples, src_w, src_h, layout="auto"):
                 med_w = np.median([f["w"] for f in main.values()])
                 med_cx = np.median([f["cx"] for f in main.values()])
                 big = [t for t in tracks.values() if np.median([f["w"] for f in t.values()]) > 0.06]
-                if len(tracks) == 1 and med_w < 0.13 and (med_cx < 0.3 or med_cx > 0.7):
-                    mode = "game"
-                elif len(big) >= 2:
+                if len(big) >= 2:
                     xs = sorted(np.median([f["cx"] for f in t.values()]) for t in big[:2])
                     mode = "split" if (xs[1] - xs[0]) * src_w > crop_w * 0.75 else "single"
                 else:
@@ -171,23 +317,6 @@ def plan(samples, src_w, src_h, layout="auto"):
                 y = np.clip(cy * src_h - bh * 0.42, 0, src_h - bh)
                 boxes.append([float(x), float(y), float(bw), float(bh)])
             shots.append({**base, "mode": "split", "boxes": boxes})
-            continue
-
-        if mode == "game":
-            k = ids[0]
-            fs = list(tracks[k].values())
-            cx, cy = np.median([f["cx"] for f in fs]), np.median([f["cy"] for f in fs])
-            fw = np.median([f["w"] for f in fs])
-            cam_h = min(src_h, fw * src_w * 2.6 * (640 / 1080))
-            cam_w = cam_h * 1080 / 640
-            cam_w = min(cam_w, src_w)
-            cx_px = np.clip(cx * src_w - cam_w / 2, 0, src_w - cam_w)
-            cy_px = np.clip(cy * src_h - cam_h / 2, 0, src_h - cam_h)
-            # tela: corta o lado oposto à facecam, proporção do painel de baixo (1080x1280)
-            game_w = min(src_w, src_h * 1080 / 1280)
-            gx = (src_w - game_w) / 2
-            shots.append({**base, "mode": "game", "cam": [float(cx_px), float(cy_px), float(cam_w), float(cam_h)],
-                          "screen": [float(gx), 0.0, float(game_w), float(src_h)]})
             continue
 
         # single: escolhe quem fala a cada momento, com histerese
@@ -225,3 +354,17 @@ def plan(samples, src_w, src_h, layout="auto"):
             shots.append({"t0": shot[s0]["t"], "t1": shot[s1 - 1]["t"] + 1 / AN_FPS, "mode": "single",
                           "crop_w": crop_w, "keys": keys})
     return shots
+
+
+def sample_stills(src, duration, src_w, src_h, n=48):
+    """Quadros espalhados pelo vídeo todo (cinza, 960 px). A facecam fica parada; o jogo muda."""
+    BW = 960
+    bh = int(round(src_h * BW / src_w / 2) * 2)
+    out = []
+    for k in range(n):
+        t = duration * (k + 0.5) / n
+        r = subprocess.run([config.FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                            "-vf", f"scale={BW}:{bh},format=gray", "-f", "rawvideo", "-"], capture_output=True)
+        if len(r.stdout) == BW * bh:
+            out.append(np.frombuffer(r.stdout, np.uint8).reshape(bh, BW))
+    return out

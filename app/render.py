@@ -43,11 +43,12 @@ def compose(frame, shot, t_in_shot):
         out[956:964] = 0
         return out, 960
     if mode == "game":
+        ch = shot.get("cam_h", 640)
         out = np.empty((H, W, 3), np.uint8)
-        out[:640] = _crop(frame, shot["cam"], W, 640)
-        out[640:] = _crop(frame, shot["screen"], W, 1280)
-        out[636:644] = 0
-        return out, 640
+        out[:ch] = _crop(frame, shot["cam"], W, ch)
+        out[ch:] = _crop(frame, shot["screen"], W, H - ch)
+        out[ch - 4:ch + 4] = 0
+        return out, ch
     # fit: vídeo inteiro no centro, fundo desfocado
     small = cv2.resize(frame, (sw // 10, sh // 10), interpolation=cv2.INTER_AREA)
     bg = _cover(cv2.GaussianBlur(small, (0, 0), 6), W, H)
