@@ -117,7 +117,7 @@ def auth_url(provider):
     save(d)
     if provider == "google":
         q = {"client_id": app["id"], "redirect_uri": REDIRECT["google"], "response_type": "code",
-             "scope": " ".join(GOOGLE_SCOPES), "access_type": "offline", "prompt": "consent",
+             "scope": " ".join(GOOGLE_SCOPES), "access_type": "offline", "prompt": "select_account consent",
              "state": state, "code_challenge": chal_b64, "code_challenge_method": "S256"}
         return "https://accounts.google.com/o/oauth2/v2/auth?" + urllib.parse.urlencode(q)
     if provider == "meta":
