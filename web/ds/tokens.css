@@ -1,0 +1,295 @@
+/* =========================================================================
+   Cortes · Design System — TOKENS
+   Camada 1: primitivos (paleta crua, nunca usar direto nos componentes)
+   Camada 2: semânticos (o que os componentes usam) — mudam por tema
+   Tema: <html data-theme="light|dark">. Sem atributo = segue o sistema.
+   ========================================================================= */
+
+:root {
+  /* ---------- primitivos: cor ---------- */
+  --gray-0: #ffffff;
+  --gray-25: #fafafa;
+  --gray-50: #f5f6f8;
+  --gray-100: #eceef2;
+  --gray-150: #e3e6eb;
+  --gray-200: #d7dbe2;
+  --gray-300: #b9bfc9;
+  --gray-400: #8d95a3;
+  --gray-500: #6b7280;
+  --gray-600: #4b5260;
+  --gray-700: #323743;
+  --gray-750: #262a33;
+  --gray-800: #1b1e25;
+  --gray-850: #14161b;
+  --gray-900: #0e1014;
+  --gray-950: #0a0b0e;
+
+  --yellow-300: #ffe04a;
+  --yellow-400: #ffd60a;
+  --yellow-500: #f2c500;
+  --yellow-700: #8a6a00;
+  --yellow-900: #141100;
+
+  --violet-400: #a78bfa;
+  --violet-600: #7c3aed;
+  --green-400: #34d399;
+  --green-600: #059669;
+  --amber-400: #fbbf24;
+  --amber-600: #b45309;
+  --red-400: #f87171;
+  --red-600: #dc2626;
+  --blue-400: #60a5fa;
+  --blue-600: #2563eb;
+  --orange-400: #fb923c;
+  --orange-600: #ea580c;
+
+  /* ---------- tipografia ---------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-2xs: 10.5px;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13.5px;
+  --fs-base: 14.5px;
+  --fs-lg: 16px;
+  --fs-xl: 19px;
+  --fs-2xl: 26px;
+  --fs-3xl: 40px;
+  --fw-regular: 400;
+  --fw-medium: 550;
+  --fw-semibold: 650;
+  --fw-bold: 750;
+  --fw-black: 800;
+  --lh-tight: 1.15;
+  --lh-snug: 1.3;
+  --lh-normal: 1.5;
+  --tracking-tight: -0.6px;
+  --tracking-caps: 0.6px;
+
+  /* ---------- espaço (base 4) ---------- */
+  --sp-0: 2px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-7: 32px;
+  --sp-8: 40px;
+  --sp-9: 56px;
+  --sp-10: 72px;
+
+  /* ---------- raio ---------- */
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 11px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+  --r-full: 999px;
+
+  /* ---------- movimento ---------- */
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --dur-fast: .12s;
+  --dur: .2s;
+  --dur-slow: .35s;
+
+  /* ---------- camadas ---------- */
+  --z-menu: 20;
+  --z-editor: 30;
+  --z-pop: 40;
+  --z-modal: 45;
+  --z-drop: 50;
+  --z-drawer: 55;
+  --z-toast: 60;
+  --z-tip: 80;
+
+  /* ---------- layout ---------- */
+  --sidebar-w: 272px;
+  --content-max: 1320px;
+  --topbar-h: 56px;
+
+  /* ---------- mídia (igual nos dois temas: fica sobre vídeo/miniatura) ---------- */
+  --media-bg: #000;
+  --scrim: rgb(0 0 0 / .68);
+  --scrim-strong: rgb(0 0 0 / .78);
+  --on-scrim: #f2f4f7;
+  --on-scrim-muted: #d4d7dd;
+  --score-hi: var(--green-400);
+  --score-md: var(--yellow-400);
+  --score-lo: var(--orange-400);
+  --media-ring-track: rgb(255 255 255 / .14);
+  --media-ring-hole: #15161a;
+}
+
+/* =========================================================================
+   TEMA CLARO (padrão)
+   ========================================================================= */
+:root {
+  color-scheme: light;
+
+  --bg: var(--gray-50);
+  --bg-sidebar: var(--gray-0);
+  --surface-1: var(--gray-0);
+  --surface-2: var(--gray-100);
+  --surface-3: var(--gray-150);
+  --surface-sunken: var(--gray-100);
+  --surface-raised: var(--gray-0);
+  --border: var(--gray-150);
+  --border-strong: var(--gray-200);
+
+  --text: #12141a;
+  --text-muted: var(--gray-500);
+  --text-subtle: var(--gray-400);
+
+  --accent: var(--yellow-400);
+  --accent-hover: var(--yellow-500);
+  --on-accent: var(--yellow-900);
+  --accent-text: var(--yellow-700);
+  --accent-soft: rgb(255 214 10 / .16);
+  --accent-softer: rgb(255 214 10 / .08);
+  --accent-ring: rgb(242 197 0 / .35);
+  --accent-border: rgb(200 160 0 / .45);
+
+  --success: var(--green-600);
+  --success-soft: rgb(5 150 105 / .1);
+  --on-success: #fff;
+  --warning: var(--amber-600);
+  --warning-soft: rgb(251 191 36 / .16);
+  --on-warning: #1a1200;
+  --danger: var(--red-600);
+  --danger-soft: rgb(220 38 38 / .08);
+  --danger-border: rgb(220 38 38 / .3);
+  --on-danger: #fff;
+  --info: var(--blue-600);
+  --info-soft: rgb(37 99 235 / .1);
+  --violet: var(--violet-600);
+  --violet-soft: rgb(124 58 237 / .12);
+  --orange: var(--orange-600);
+
+  --overlay: rgb(17 20 26 / .45);
+  --dropzone-bg: rgb(245 246 248 / .92);
+  --tooltip-bg: #12141a;
+  --tooltip-text: #f2f4f7;
+  --playhead: #12141a;
+
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / .06);
+  --shadow-md: 0 6px 20px -6px rgb(16 24 40 / .14);
+  --shadow-lg: 0 20px 50px -12px rgb(16 24 40 / .25);
+  --shadow-media: 0 10px 30px -14px rgb(16 24 40 / .45);
+  --scrollbar: var(--gray-200);
+}
+
+/* =========================================================================
+   TEMA ESCURO — pelo sistema (quando não há escolha manual) e manual
+   ========================================================================= */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg: var(--gray-950);
+    --bg-sidebar: var(--gray-900);
+    --surface-1: var(--gray-850);
+    --surface-2: var(--gray-800);
+    --surface-3: #232731;
+    --surface-sunken: var(--gray-900);
+    --surface-raised: var(--gray-800);
+    --border: var(--gray-750);
+    --border-strong: var(--gray-700);
+
+    --text: #f2f4f7;
+    --text-muted: var(--gray-400);
+    --text-subtle: #5f6673;
+
+    --accent: var(--yellow-400);
+    --accent-hover: var(--yellow-300);
+    --on-accent: var(--yellow-900);
+    --accent-text: var(--yellow-400);
+    --accent-soft: rgb(255 214 10 / .12);
+    --accent-softer: rgb(255 214 10 / .06);
+    --accent-ring: rgb(255 214 10 / .22);
+    --accent-border: rgb(255 214 10 / .4);
+
+    --success: var(--green-400);
+    --success-soft: rgb(52 211 153 / .12);
+    --on-success: #04130c;
+    --warning: var(--amber-400);
+    --warning-soft: rgb(251 191 36 / .1);
+    --on-warning: #1a1200;
+    --danger: var(--red-400);
+    --danger-soft: rgb(248 113 113 / .1);
+    --danger-border: rgb(248 113 113 / .33);
+    --on-danger: #1a0505;
+    --info: var(--blue-400);
+    --info-soft: rgb(96 165 250 / .12);
+    --violet: var(--violet-400);
+    --violet-soft: rgb(167 139 250 / .14);
+    --orange: var(--orange-400);
+
+    --overlay: rgb(0 0 0 / .72);
+    --dropzone-bg: rgb(10 11 14 / .9);
+    --tooltip-bg: #000;
+    --tooltip-text: #e5e7eb;
+    --playhead: #fff;
+
+    --shadow-sm: 0 1px 0 rgb(255 255 255 / .04) inset;
+    --shadow-md: 0 14px 40px -10px #000;
+    --shadow-lg: 0 20px 50px -10px #000;
+    --shadow-media: 0 10px 30px -12px #000;
+    --scrollbar: #2a2e37;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: var(--gray-950);
+  --bg-sidebar: var(--gray-900);
+  --surface-1: var(--gray-850);
+  --surface-2: var(--gray-800);
+  --surface-3: #232731;
+  --surface-sunken: var(--gray-900);
+  --surface-raised: var(--gray-800);
+  --border: var(--gray-750);
+  --border-strong: var(--gray-700);
+
+  --text: #f2f4f7;
+  --text-muted: var(--gray-400);
+  --text-subtle: #5f6673;
+
+  --accent: var(--yellow-400);
+  --accent-hover: var(--yellow-300);
+  --on-accent: var(--yellow-900);
+  --accent-text: var(--yellow-400);
+  --accent-soft: rgb(255 214 10 / .12);
+  --accent-softer: rgb(255 214 10 / .06);
+  --accent-ring: rgb(255 214 10 / .22);
+  --accent-border: rgb(255 214 10 / .4);
+
+  --success: var(--green-400);
+  --success-soft: rgb(52 211 153 / .12);
+  --on-success: #04130c;
+  --warning: var(--amber-400);
+  --warning-soft: rgb(251 191 36 / .1);
+  --on-warning: #1a1200;
+  --danger: var(--red-400);
+  --danger-soft: rgb(248 113 113 / .1);
+  --danger-border: rgb(248 113 113 / .33);
+  --on-danger: #1a0505;
+  --info: var(--blue-400);
+  --info-soft: rgb(96 165 250 / .12);
+  --violet: var(--violet-400);
+  --violet-soft: rgb(167 139 250 / .14);
+  --orange: var(--orange-400);
+
+  --overlay: rgb(0 0 0 / .72);
+  --dropzone-bg: rgb(10 11 14 / .9);
+  --tooltip-bg: #000;
+  --tooltip-text: #e5e7eb;
+  --playhead: #fff;
+
+  --shadow-sm: 0 1px 0 rgb(255 255 255 / .04) inset;
+  --shadow-md: 0 14px 40px -10px #000;
+  --shadow-lg: 0 20px 50px -10px #000;
+  --shadow-media: 0 10px 30px -12px #000;
+  --scrollbar: #2a2e37;
+}

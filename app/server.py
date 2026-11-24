@@ -119,6 +119,14 @@ def hub_js():
     return FileResponse(config.WEB / "hub.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/ds/{name}")
+def ds_css(name: str):
+    f = config.WEB / "ds" / Path(name).name
+    if f.suffix != ".css" or not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, media_type="text/css", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/styles")
 def styles():
     return list(STYLES) + ["nenhuma"]
