@@ -4,7 +4,8 @@ Um segmento é (s, e, tipo) em segundos da fonte (relativos ao corte), na ORDEM 
 """
 import re
 
-FILLER = re.compile(r"^(h[ãa]+|hum+|hmm+|ahn+|éé+|eh+|uh+|um+|ã+)[.,!?…]*$", re.I)
+# hesitações do português (nunca "um", que aqui é artigo: "um carro")
+FILLER = re.compile(r"^(hã+|ha+n|hum+|hmm+|ahn+|éé+|ã+)[.,!?…]*$", re.I)
 
 
 def speech_segments(words, duration, gap=0.45, pad_in=0.10, pad_out=0.16):
