@@ -158,6 +158,15 @@ def render_clip(pid, cid, on_progress=None):
             box = reframe.facecam_box(list(np.load(stills)), face, meta["width"], meta["height"]) if face else None
             fc.write_text(json.dumps({"face": face, "box": box}))
         facecam = json.loads(fc.read_text())
+        if facecam.get("face"):
+            # a facecam pode mudar de lugar durante a live: refina perto deste corte
+            a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
+            face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
+                                        meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
+            local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
+            box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
+            facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
+                                                                   meta["width"], meta["height"])}
         shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
         setc(status="renderizando", progress=0, modes=sorted({s["mode"] for s in shots}))
         out = d / "renders" / f"{cid}-{int(time.time())}.mp4"

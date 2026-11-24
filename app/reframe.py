@@ -133,8 +133,9 @@ def overlay_box_motion(grays, face, src_w, src_h):
     if not (0.008 < w * h / (W * H) < 0.35) or fill < 0.6 or w < fw * 1.8 or h < fh * 1.4:
         return None
     s = src_w / W
-    pad = 2
-    return [float((x + pad) * s), float((y + pad) * s), float((w - 2 * pad) * s), float((h - 2 * pad) * s)]
+    # a borda da região parada é imprecisa: recua um pouco para não pegar o jogo
+    px, py = max(2, int(w * 0.02)), max(3, int(h * 0.05))
+    return [float((x + px) * s), float((y + py) * s), float((w - 2 * px) * s), float((h - 2 * py) * s)]
 
 
 def overlay_box(grays, face, src_w, src_h):
@@ -401,13 +402,13 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
     return shots
 
 
-def sample_stills(src, duration, src_w, src_h, n=48):
-    """Quadros espalhados pelo vídeo todo (cinza, 960 px). A facecam fica parada; o jogo muda."""
+def sample_stills(src, duration, src_w, src_h, n=48, t0=0.0):
+    """Quadros espalhados entre t0 e duration (cinza, 960 px). A facecam fica parada; o jogo muda."""
     BW = 960
     bh = int(round(src_h * BW / src_w / 2) * 2)
     out = []
     for k in range(n):
-        t = duration * (k + 0.5) / n
+        t = t0 + (duration - t0) * (k + 0.5) / n
         r = subprocess.run([config.FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
                             "-vf", f"scale={BW}:{bh},format=gray", "-f", "rawvideo", "-"], capture_output=True)
         if len(r.stdout) == BW * bh:
@@ -415,7 +416,7 @@ def sample_stills(src, duration, src_w, src_h, n=48):
     return out
 
 
-def find_facecam(src, duration, src_w, src_h, n=16):
+def find_facecam(src, duration, src_w, src_h, n=16, t0=0.0):
     """Procura uma facecam pequena e fixa no vídeo todo, com recortes pequenos (o detector
     precisa que o rosto ocupe boa parte da imagem). Devolve {cx, cy, w, h} ou None."""
     tw, th = 0.16, 0.28
@@ -423,7 +424,7 @@ def find_facecam(src, duration, src_w, src_h, n=16):
     found = []
     with _image_landmarker() as lm:
         for k in range(n):
-            t = duration * (k + 0.5) / n
+            t = t0 + (duration - t0) * (k + 0.5) / n
             r = subprocess.run([config.FFMPEG, "-v", "error", "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
                                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True)
             if len(r.stdout) != src_w * src_h * 3:
@@ -454,3 +455,16 @@ def find_facecam(src, duration, src_w, src_h, n=16):
     if frames_with < 0.4 * len(found) or face["w"] > 0.14:
         return None                                   # não é uma facecam fixa e pequena
     return face
+
+
+def reconcile_box(local, proj, proj_face, face, src_w, src_h):
+    """A facecam costuma mudar de lugar, não de tamanho. Se a caixa achada perto do corte tem
+    tamanho bem diferente da caixa do vídeo todo, usa a do vídeo todo deslocada até o rosto atual."""
+    if not proj:
+        return local
+    dx, dy = (face["cx"] - proj_face["cx"]) * src_w, (face["cy"] - proj_face["cy"]) * src_h
+    x, y, w, h = proj
+    moved = [float(np.clip(x + dx, 0, src_w - w)), float(np.clip(y + dy, 0, src_h - h)), w, h]
+    if local and abs(local[2] / w - 1) < 0.12 and abs(local[3] / h - 1) < 0.12:
+        return local
+    return moved
