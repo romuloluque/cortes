@@ -468,3 +468,26 @@ def reconcile_box(local, proj, proj_face, face, src_w, src_h):
     if local and abs(local[2] / w - 1) < 0.12 and abs(local[3] / h - 1) < 0.12:
         return local
     return moved
+
+
+def _fit_aspect(box, aspect, src_w, src_h):
+    """Ajusta [x,y,w,h] para a proporção (w/h) pedida, cortando pelo centro e sem sair do quadro."""
+    x, y, w, h = box
+    if w / h > aspect:
+        nw = h * aspect; x += (w - nw) / 2; w = nw
+    else:
+        nh = w / aspect; y += (h - nh) / 2; h = nh
+    w, h = min(w, src_w), min(h, src_h)
+    return [float(np.clip(x, 0, src_w - w)), float(np.clip(y, 0, src_h - h)), float(w), float(h)]
+
+
+def cam_panel_height(cam):
+    """Altura do painel da facecam (1080 de largura), pela proporção dela: entre 480 e 900."""
+    return int(np.clip(1080 * cam[3] / cam[2], 480, 900)) // 2 * 2
+
+
+def manual_game_shot(cam, screen, t1, src_w, src_h):
+    """Enquadramento definido à mão: facecam em cima, área do jogo embaixo."""
+    ch = cam_panel_height(cam)
+    return {"mode": "game", "cam": _fit_aspect(cam, 1080 / ch, src_w, src_h), "cam_h": ch,
+            "screen": _fit_aspect(screen, 1080 / (1920 - ch), src_w, src_h), "t0": 0.0, "t1": t1, "manual": True}

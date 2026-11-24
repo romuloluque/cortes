@@ -119,6 +119,29 @@ def transcribe(pdir: Path, language="pt", on_progress=None):
     return parse_whisper(pdir)
 
 
+# o whisper censura palavrões (principalmente em inglês) com asteriscos; a legenda mostra a palavra real
+UNCENSOR = {
+    "f": ["fuck", "fucking", "fucked", "fucker", "fucks", "foda", "fodase", "foda-se"],
+    "s": ["shit", "shitty"], "b": ["bitch", "bitches", "buceta"], "a": ["asshole", "ass"],
+    "d": ["damn", "dick"], "p": ["porra", "puta", "puto", "pussy"], "c": ["caralho", "cacete", "cunt", "cock"],
+    "m": ["merda", "motherfucker"], "v": ["viado"],
+}
+
+
+def uncensor(word: str) -> str:
+    m = re.match(r"^([\"'(¿¡]*)([A-Za-zÀ-ÿ]+)\*+([A-Za-zÀ-ÿ-]*)([.,!?…:;\"')]*)$", word)
+    if not m:
+        return word
+    pre, head, tail, post = m.groups()
+    n_stars = len(word) - len(pre) - len(head) - len(tail) - len(post)
+    for cand in UNCENSOR.get(head[0].lower(), []):
+        if (cand.lower().startswith(head.lower()) and cand.lower().endswith(tail.lower())
+                and len(cand) == len(head) + n_stars + len(tail)):
+            full = cand if head[0].islower() else cand[0].upper() + cand[1:]
+            return pre + full + post
+    return word
+
+
 def parse_whisper(pdir: Path):
     raw = json.loads((pdir / "whisper.json").read_text())
     words, segments = [], []
@@ -134,11 +157,11 @@ def parse_whisper(pdir: Path):
             else:  # continuação da palavra (sub-token ou pontuação)
                 seg_words[-1]["w"] += txt
                 seg_words[-1]["e"] = e
-        seg_words = [w for w in seg_words if w["w"]]
+        seg_words = [dict(w, w=uncensor(w["w"])) for w in seg_words if w["w"]]
         if not seg_words:
             continue
         segments.append({"s": seg_words[0]["s"], "e": seg_words[-1]["e"],
-                         "text": seg["text"].strip(), "i0": len(words)})
+                         "text": " ".join(w["w"] for w in seg_words), "i0": len(words)})
         words.extend(seg_words)
     # remove alucinações típicas do whisper em silêncio
     junk = re.compile(r"^(legendas? pela comunidade|obrigad[oa] por assistir|inscreva-se)", re.I)

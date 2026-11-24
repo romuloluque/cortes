@@ -145,30 +145,37 @@ def render_clip(pid, cid, on_progress=None):
 
     try:
         setc(status="analisando", progress=0)
-        analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
-        stills = d / "stills.npy"
-        if not stills.exists():
-            np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
-                                                           meta["width"], meta["height"])))
-        analysis["gray"] = analysis["gray"] + list(np.load(stills))
-        fc = d / "facecam.json"
-        if not fc.exists():                      # uma vez por projeto: a facecam não muda de lugar
-            setc(status="analisando", progress=0.5)
-            face = reframe.find_facecam(d / "source.mp4", meta["duration"], meta["width"], meta["height"])
-            box = reframe.facecam_box(list(np.load(stills)), face, meta["width"], meta["height"]) if face else None
-            fc.write_text(json.dumps({"face": face, "box": box}))
-        facecam = json.loads(fc.read_text())
-        if facecam.get("face"):
-            # a facecam pode mudar de lugar durante a live: refina perto deste corte
-            a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
-            face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
-                                        meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
-            local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
-            box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
-            facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
-                                                                   meta["width"], meta["height"])}
-        shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
-        setc(status="renderizando", progress=0, modes=sorted({s["mode"] for s in shots}))
+        if c.get("manual"):
+            m = c["manual"]
+            shots = [reframe.manual_game_shot(m["cam"], m["screen"], c["end"] - c["start"],
+                                              meta["width"], meta["height"])]
+        else:
+            analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
+            stills = d / "stills.npy"
+            if not stills.exists():
+                np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
+                                                               meta["width"], meta["height"])))
+            analysis["gray"] = analysis["gray"] + list(np.load(stills))
+            fc = d / "facecam.json"
+            if not fc.exists():                      # uma vez por projeto: a facecam não muda de lugar
+                setc(status="analisando", progress=0.5)
+                face = reframe.find_facecam(d / "source.mp4", meta["duration"], meta["width"], meta["height"])
+                box = reframe.facecam_box(list(np.load(stills)), face, meta["width"], meta["height"]) if face else None
+                fc.write_text(json.dumps({"face": face, "box": box}))
+            facecam = json.loads(fc.read_text())
+            if facecam.get("face"):
+                # a facecam pode mudar de lugar durante a live: refina perto deste corte
+                a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
+                face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
+                                            meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
+                local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
+                box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
+                facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
+                                                                       meta["width"], meta["height"])}
+            shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
+        game = next((x for x in shots if x["mode"] == "game"), None)
+        setc(status="renderizando", progress=0, modes=sorted({x["mode"] for x in shots}),
+             framing={"cam": game["cam"], "screen": game["screen"]} if game else None)
         out = d / "renders" / f"{cid}-{int(time.time())}.mp4"
         cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
         last = [0.0]

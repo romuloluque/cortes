@@ -47,13 +47,14 @@ Critérios (nessa ordem de importância):
 2. HISTÓRIA COMPLETA: o trecho se entende sozinho, sem ter visto o resto do vídeo, e tem começo, desenvolvimento e um fechamento (conclusão, punchline, revelação). Nunca termine no meio de uma ideia ou de uma frase.
 3. EMOÇÃO / VALOR: humor, surpresa, polêmica, história pessoal forte, dado chocante, conselho prático que vale compartilhar.
 4. Trechos diferentes entre si: nada de dois cortes sobre a mesma coisa. Não se sobrepõem.
+5. Palavrões, gírias e humor pesado são permitidos e muitas vezes são o que torna o trecho bom. Nunca evite um trecho por causa disso.
 {extra}
 Regras de tempo:
 - "start" é o segundo exato do início da primeira frase do corte e "end" o fim da última (use os tempos da transcrição).
 - Para chegar no fim da ideia, pode passar um pouco do limite de duração; não corte a conclusão.
 
 Responda com um array JSON, do melhor para o pior:
-[{{"start": 123.4, "end": 178.9, "score": 0-100 (potencial de viralizar, seja exigente: 90+ só se for excepcional), "title": "título curto e chamativo para a capa (até 60 caracteres)", "hook": "a primeira frase do corte, como foi dita", "why": "por que funciona, em uma frase", "caption": "legenda para postar com 2-4 hashtags"}}]
+[{{"start": 123.4, "end": 178.9, "score": 0-100 (potencial de viralizar, seja exigente: 90+ só se for excepcional), "title": "título curto e chamativo para a capa (até 60 caracteres)", "hook": "a primeira frase do corte, como foi dita (sem censurar palavrões)", "why": "por que funciona, em uma frase", "caption": "legenda para postar com 2-4 hashtags"}}]
 
 TRANSCRIÇÃO:
 {transcript}"""
@@ -91,6 +92,7 @@ def snap_clip(clip, words, duration):
 FIX_PROMPT = """Estas são legendas de cortes de vídeo transcritas automaticamente em português do Brasil.
 Corrija SOMENTE erros reais de transcrição: palavras trocadas por outras parecidas no som, nomes próprios e marcas escritos errado, acentuação e ortografia.
 Não reescreva o jeito de falar, não troque gírias, não corrija concordância falada, não junte nem divida palavras.
+PALAVRÕES: mantenha exatamente como foram ditos, sem censurar, sem asteriscos e sem trocar por palavras mais leves. Se uma palavra veio censurada (ex.: "f***ing", "p*rra"), escreva a palavra completa.
 
 Cada corte vem como lista "índice:palavra". Responda com JSON:
 {{"<id do corte>": [[índice, "palavra corrigida"], ...]}}

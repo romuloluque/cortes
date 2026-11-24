@@ -243,6 +243,23 @@ main{overflow:auto;min-height:0;position:relative}
 .modal h3{margin:0 0 4px;font-size:19px}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13px;color:var(--mute);margin-top:10px}
 
+/* ajuste manual do enquadramento */
+.fr{display:grid;grid-template-columns:1fr 236px;gap:18px;align-items:start}
+.frimg{position:relative;user-select:none;touch-action:none;border-radius:12px;overflow:hidden;background:#000;line-height:0}
+.frimg img{width:100%;display:block;pointer-events:none}
+.frimg .dim{position:absolute;inset:0;background:#0007;pointer-events:none}
+.rb{position:absolute;cursor:move;box-shadow:0 0 0 9999px transparent}
+.rb .lb{position:absolute;left:6px;top:6px;font:700 11px/1 -apple-system,system-ui;padding:4px 7px;border-radius:6px;color:#111;pointer-events:none;white-space:nowrap}
+.rb.cam{border:2.5px solid var(--acc)}.rb.cam .lb{background:var(--acc)}
+.rb.scr{border:2.5px dashed var(--blue)}.rb.scr .lb{background:var(--blue)}
+.rb .k{position:absolute;width:16px;height:16px;border-radius:4px;background:#fff;border:2px solid #111}
+.rb .k.nw{left:-9px;top:-9px;cursor:nwse-resize}.rb .k.ne{right:-9px;top:-9px;cursor:nesw-resize}
+.rb .k.sw{left:-9px;bottom:-9px;cursor:nesw-resize}.rb .k.se{right:-9px;bottom:-9px;cursor:nwse-resize}
+.frprev{background:#000;border-radius:14px;overflow:hidden;box-shadow:0 14px 40px -12px #000}
+.frprev canvas{display:block;width:236px;height:420px}
+.modal .box.wide{max-width:1180px}
+.manual-on{display:flex;align-items:center;gap:8px;background:#ffd60a14;border:1px solid #ffd60a44;border-radius:11px;padding:9px 12px;font-size:13px;margin-top:10px}
+
 @media (max-width:1050px){.edb{grid-template-columns:1fr}.stage{border-right:0;border-bottom:1px solid var(--line);height:62vh}.fgrid{grid-template-columns:1fr 1fr}}
 @media (max-width:760px){.app{grid-template-columns:1fr}aside{display:none}.wrap{padding:20px 16px}.hero h1{font-size:30px}}
 </style>
@@ -575,7 +592,7 @@ function redoDialog() {
 }
 function modal(html) { $("#mbox").innerHTML = html; $("#modal").classList.add("on") }
 function closeModal() { $("#modal").classList.remove("on") }
-$("#modal").onclick = e => { if (e.target.id === "modal") closeModal() };
+$("#modal").onclick = e => { if (e.target.id === "modal") { FR ? closeFraming() : closeModal() } };
 function showKeys() {
   modal(`<h3>Atalhos de teclado</h3><div class="hint">No editor de corte:</div><div class="keys">
     <span><kbd>espaço</kbd></span><span>tocar / pausar</span><span><kbd>←</kbd> <kbd>→</kbd></span><span>voltar / avançar 1 s (com shift: 5 s)</span>
@@ -600,6 +617,7 @@ async function openEditor(id) {
   const ws = await api(`/api/projects/${proj.id}/clips/${id}/words?pad=25`);
   if (edClip !== id) return;
   edWords = ws; drawWave(); renderTab();
+  if (location.search.includes("ajuste")) { history.replaceState(null, "", location.pathname + location.hash); setTab("vis"); openFraming() }
 }
 function closeEditor(silent) {
   if (!edClip) return;
@@ -750,6 +768,9 @@ function renderTab() {
       <div class="sect"><h4>Estilo da legenda</h4><div class="styles">${STYLES.map(s => `<div class="sty ${s===c.style?"on":""}" onclick="setClip({style:'${s}'})">${s==="nenhuma" ? `<div class="none">sem legenda</div>` : `<img src="/api/style-preview/${s}.png" alt="">`}<span>${STYLE_NAMES[s]||s}</span></div>`).join("")}</div></div>
       <div class="sect"><h4>Enquadramento</h4><div class="lays">${LAYOUTS.map(([k,n,svg]) => `<div class="lay ${k===c.layout?"on":""}" onclick="setClip({layout:'${k}'})">${svg}${n}</div>`).join("")}</div>
         <div class="hint" style="margin-top:8px">${{auto:"Detecta sozinho: segue quem fala, divide a tela com duas pessoas, ou facecam em cima e jogo embaixo.",single:"Recorte vertical seguindo quem está falando.",split:"Duas pessoas: uma em cima, outra embaixo.",game:"Facecam em cima e a tela ou jogo embaixo.",fit:"Vídeo inteiro no meio, com fundo desfocado."}[c.layout]}${c.modes ? `<br>Último render usou: ${c.modes.map(m => modeNames[m]||m).join(", ")}.` : ""}</div></div>
+      <div class="sect"><h4>Ajuste manual</h4>
+        ${c.manual ? `<div class="manual-on">✋ Enquadramento definido à mão<span style="flex:1"></span><button class="btn sm" onclick="openFraming()">Editar</button><button class="btn sm ghost" onclick="clearFraming()">Voltar ao automático</button></div>`
+          : `<button class="btn" onclick="openFraming()">✥ Ajustar facecam e jogo à mão</button><div class="hint" style="margin-top:6px">Arraste e redimensione o recorte da facecam e da área do jogo sobre o vídeo.</div>`}</div>
       <div class="sect"><h4>Título na tela</h4><label class="switch"><input type="checkbox" ${c.show_title?"checked":""} onchange="setClip({show_title:this.checked})"><i></i>Mostrar o título no topo nos 3 primeiros segundos</label></div>`;
   } else {
     tc.innerHTML = `
@@ -771,6 +792,102 @@ async function setClip(body, quiet) {
   } catch (e) { toast(e.message) }
 }
 function copyText(t) { navigator.clipboard.writeText(t.trim()); toast("Copiado") }
+
+/* ---------- ajuste manual do enquadramento ---------- */
+let FR = null;   // {cam, scr, W, H, t}
+const camPanelH = cam => Math.floor(Math.min(900, Math.max(480, 1080 * cam[3] / cam[2])) / 2) * 2;
+function fitAspect(b, a, W, H) {
+  let [x, y, w, h] = b;
+  if (w / h > a) { const nw = h * a; x += (w - nw) / 2; w = nw } else { const nh = w / a; y += (h - nh) / 2; h = nh }
+  w = Math.min(w, W); h = Math.min(h, H);
+  return [Math.min(Math.max(0, x), W - w), Math.min(Math.max(0, y), H - h), w, h];
+}
+function openFraming() {
+  const c = clipById(edClip), W = proj.meta.width, H = proj.meta.height;
+  const base = c.manual || c.framing || {cam: [W * .68, H * .06, W * .3, H * .3], screen: [W * .25, 0, W * .5, H]};
+  FR = {cam: [...base.cam], scr: [...(base.screen || base.scr)], W, H, t: c.start + Math.min(3, (c.end - c.start) / 2)};
+  FR.scr = fitAspect(FR.scr, 1080 / (1920 - camPanelH(FR.cam)), W, H);
+  $("#mbox").classList.add("wide");
+  modal(`<h3>Ajustar enquadramento</h3><div class="hint">Arraste os retângulos para mover e puxe os cantos para mudar o tamanho. <b style="color:var(--acc)">Amarelo</b> = facecam (vai em cima) · <b style="color:var(--blue)">azul</b> = jogo (vai embaixo).</div>
+    <div class="fr" style="margin-top:14px">
+      <div><div class="frimg" id="frimg"><img id="frpic" src="/api/projects/${proj.id}/frame.jpg?t=${FR.t.toFixed(1)}" crossorigin="anonymous">
+          <div class="rb scr" id="rbscr"><span class="lb">JOGO</span><i class="k nw"></i><i class="k ne"></i><i class="k sw"></i><i class="k se"></i></div>
+          <div class="rb cam" id="rbcam"><span class="lb">FACECAM</span><i class="k nw"></i><i class="k ne"></i><i class="k sw"></i><i class="k se"></i></div></div>
+        <div style="display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;color:var(--mute)">quadro<input type="range" id="frt" min="${c.start}" max="${c.end}" step="0.5" value="${FR.t}" style="flex:1;accent-color:var(--acc)"><span id="frtl" style="font-variant-numeric:tabular-nums;width:64px">${fmt(FR.t,0)}</span></div></div>
+      <div><div class="frprev"><canvas id="frcv" width="540" height="960"></canvas></div><div class="hint" style="text-align:center;margin-top:8px">prévia do vertical</div></div>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap">
+      <button class="btn ghost" onclick="closeFraming()">Cancelar</button>
+      <button class="btn" onclick="saveFraming(true)">Aplicar em todos os cortes</button>
+      <button class="btn pri" onclick="saveFraming(false)">Aplicar neste corte</button></div>`);
+  const pic = $("#frpic");
+  pic.onload = () => { drawRects(); drawPreview() };
+  $("#frt").oninput = e => { FR.t = +e.target.value; $("#frtl").textContent = fmt(FR.t, 0) };
+  $("#frt").onchange = () => { pic.src = `/api/projects/${proj.id}/frame.jpg?t=${FR.t.toFixed(1)}` };
+  bindRect("cam"); bindRect("scr");
+}
+function closeFraming() { closeModal(); setTimeout(() => $("#mbox").classList.remove("wide"), 200); FR = null }
+function drawRects() {
+  const k = $("#frimg").clientWidth / FR.W;
+  for (const n of ["cam", "scr"]) {
+    const [x, y, w, h] = FR[n], el = $("#rb" + n);
+    el.style.cssText = `left:${x * k}px;top:${y * k}px;width:${w * k}px;height:${h * k}px`;
+  }
+}
+function drawPreview() {
+  const cv = $("#frcv"), g = cv.getContext("2d"), img = $("#frpic"); if (!img.complete || !img.naturalWidth) return;
+  const s = img.naturalWidth / FR.W, ch = camPanelH(FR.cam) / 2;            // canvas em meia escala (540×960)
+  const cam = fitAspect(FR.cam, 1080 / (ch * 2), FR.W, FR.H), scr = fitAspect(FR.scr, 1080 / (1920 - ch * 2), FR.W, FR.H);
+  g.fillStyle = "#000"; g.fillRect(0, 0, 540, 960);
+  g.drawImage(img, cam[0] * s, cam[1] * s, cam[2] * s, cam[3] * s, 0, 0, 540, ch);
+  g.drawImage(img, scr[0] * s, scr[1] * s, scr[2] * s, scr[3] * s, 0, ch, 540, 960 - ch);
+  g.fillRect(0, ch - 2, 540, 4);
+}
+function bindRect(n) {
+  const el = $("#rb" + n);
+  el.onpointerdown = e => {
+    e.preventDefault(); e.stopPropagation();
+    const k = $("#frimg").clientWidth / FR.W, corner = e.target.classList.contains("k") ? [...e.target.classList].find(c => c.length === 2) : null;
+    const start = [...FR[n]], sx = e.clientX, sy = e.clientY;
+    const mv = ev => {
+      const dx = (ev.clientX - sx) / k, dy = (ev.clientY - sy) / k;
+      let [x, y, w, h] = start;
+      if (!corner) { x += dx; y += dy }
+      else {
+        if (corner.includes("w")) { x += dx; w -= dx } if (corner.includes("e")) w += dx;
+        if (corner.includes("n")) { y += dy; h -= dy } if (corner.includes("s")) h += dy;
+        if (n === "scr") {                     // jogo: mantém a proporção do painel de baixo
+          const a = 1080 / (1920 - camPanelH(FR.cam)), nh = w / a;
+          if (corner.includes("n")) y += h - nh; h = nh;
+        }
+      }
+      w = Math.max(60, Math.min(w, FR.W)); h = Math.max(60, Math.min(h, FR.H));
+      FR[n] = [Math.min(Math.max(0, x), FR.W - w), Math.min(Math.max(0, y), FR.H - h), w, h];
+      if (n === "cam") FR.scr = fitAspect(keepCenter(FR.scr, 1080 / (1920 - camPanelH(FR.cam))), 1080 / (1920 - camPanelH(FR.cam)), FR.W, FR.H);
+      drawRects(); drawPreview();
+    };
+    const up = () => { removeEventListener("pointermove", mv); removeEventListener("pointerup", up) };
+    addEventListener("pointermove", mv); addEventListener("pointerup", up);
+  };
+}
+function keepCenter(b, a) {   // reajusta a caixa do jogo à nova proporção, mantendo o centro e a largura
+  const [x, y, w, h] = b, nh = w / a; return [x, y + (h - nh) / 2, w, nh];
+}
+async function saveFraming(all) {
+  if (all && !confirm("Usar este enquadramento em todos os cortes do projeto?")) return;
+  const body = {manual: {cam: FR.cam.map(v => +v.toFixed(1)), screen: FR.scr.map(v => +v.toFixed(1))}, apply_all: all};
+  try {
+    await patchJSON(`/api/projects/${proj.id}/clips/${edClip}`, body);
+    closeFraming();
+    proj = await api("/api/projects/" + proj.id); gallerySig = "";
+    renderTab(); edFooter();
+    if (all) { const ids = proj.clips.filter(c => c.file && c.stale || c.id === edClip).map(c => c.id); await postJSON(`/api/projects/${proj.id}/render`, {ids}); toast(`Renderizando ${ids.length} cortes com o novo enquadramento`) }
+    else { await renderCur(); toast("Renderizando com o novo enquadramento") }
+    loadProject();
+  } catch (e) { toast(e.message) }
+}
+async function clearFraming() { await setClip({manual: null, layout: "auto"}); toast("Voltou ao enquadramento automático") }
+addEventListener("resize", () => { if (FR && $("#frimg")) drawRects() });
 
 /* menu flutuante da palavra */
 function showPop(el, w) {

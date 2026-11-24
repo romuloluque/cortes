@@ -206,14 +206,31 @@ def edit_clip(pid: str, cid: str, body: dict):
         s, e = new.get("start", c["start"]), new.get("end", c["end"])
         if e - s < 3:
             raise HTTPException(400, "o corte precisa ter pelo menos 3 segundos")
-        before = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes")})
+        before = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual")})
         c.update(new)
         for k in ("style", "layout", "show_title", "title", "caption"):
             if k in body:
                 c[k] = body[k]
+        if body.get("layout") and body["layout"] != "game" and "manual" not in body:
+            c["manual"] = None              # escolheu outro layout: descarta o ajuste manual
+        if "manual" in body:                # enquadramento à mão: {"cam": [x,y,w,h], "screen": [x,y,w,h]} ou null
+            m = body["manual"]
+            if m:
+                W, H = p["meta"]["width"], p["meta"]["height"]
+                cam, scr = _valid_box(m.get("cam"), W, H), _valid_box(m.get("screen"), W, H)
+                if not cam or not scr:
+                    raise HTTPException(400, "enquadramento inválido")
+                m = {"cam": cam, "screen": scr}
+            targets = p["clips"] if body.get("apply_all") else [c]
+            for t in targets:
+                t["manual"] = m
+                if m:
+                    t["layout"] = "game"
+                if t.get("file") and t is not c:
+                    t["stale"] = True
         if "word_edits" in body:            # {índice_global: "texto"}
             c.setdefault("fixes", {}).update({str(k): v for k, v in body["word_edits"].items()})
-        after = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes")})
+        after = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual")})
         if c.get("file") and before != after and set(body) - {"caption"}:
             c["stale"] = True               # mudou algo que aparece no vídeo
         pipeline.save(p)
@@ -253,6 +270,23 @@ def project_thumb(pid: str):
         raise HTTPException(404)
     t = p.get("meta", {}).get("duration", 60) * 0.15 if p.get("meta") else 5
     return _thumb(d / "source.mp4", t, d / "thumbs" / "project.jpg", "scale=320:-2")
+
+
+@app.get("/api/projects/{pid}/frame.jpg")
+def frame(pid: str, t: float = 0):
+    """Quadro inteiro do vídeo original (960 px), para ajustar o enquadramento à mão."""
+    p = _get(pid)
+    d = config.DATA / pid
+    t = min(max(0.0, t), p["meta"]["duration"] - 0.1)
+    return _thumb(d / "source.mp4", t, d / "thumbs" / f"frame-{t:.1f}.jpg", "scale=960:-2")
+
+
+def _valid_box(b, W, H):
+    if not (isinstance(b, list) and len(b) == 4 and all(isinstance(v, (int, float)) for v in b)):
+        return None
+    x, y, w, h = [float(v) for v in b]
+    w, h = min(max(w, 40), W), min(max(h, 40), H)
+    return [min(max(0.0, x), W - w), min(max(0.0, y), H - h), w, h]
 
 
 @app.get("/api/projects/{pid}/clips/{cid}/thumb.jpg")
