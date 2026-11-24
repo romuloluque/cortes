@@ -103,7 +103,9 @@ def _clip(p, cid):
 
 
 @app.get("/")
-def index():
+def index(code: str = "", state: str = "", error: str = "", scope: str = ""):
+    if state and (code or error):                 # retorno do login do Google (app "Desktop" usa a raiz)
+        return _oauth_done(state, code, error)
     return FileResponse(config.WEB / "index.html", headers={"Cache-Control": "no-store"})
 
 
@@ -420,69 +422,108 @@ def open_folder(pid: str):
     return {"ok": True}
 
 
-# ======================= HUB (redes sociais, via Upload-Post) =======================
-from . import channels, hub  # noqa: E402
+# ======================= HUB (redes sociais, direto nas APIs oficiais) =======================
+from fastapi.responses import HTMLResponse, RedirectResponse  # noqa: E402
+
+from . import channels, hub, social  # noqa: E402
 
 hub.start_monitor()
 channels.start(lambda pid: jobs.put(("process", pid)))
+
+PROVIDERS = {"google": ["youtube"], "meta": ["instagram", "facebook"], "tiktok": ["tiktok"]}
 
 
 def _hub(fn, *a, **kw):
     try:
         return fn(*a, **kw)
-    except hub.HubError as e:
+    except (hub.HubError, social.SocialError) as e:
         raise HTTPException(400, str(e))
 
 
-@app.get("/api/hub/settings")
-def hub_settings():
-    st = hub.settings()
-    k = st.get("api_key") or ""
-    return {"connected": bool(k), "key_hint": (k[:4] + "…" + k[-4:]) if len(k) > 10 else "",
-            "timezone": st.get("timezone", "America/Sao_Paulo"), "default_profile": st.get("default_profile")}
+@app.get("/api/hub/state")
+def hub_state():
+    d = social.load()
+    apps = {k: {"configured": bool(v.get("id") and v.get("secret")), "id_hint": (v.get("id") or "")[:10]}
+            for k, v in d["apps"].items()}
+    return {"apps": apps, "accounts": social.public_accounts(), "redirects": social.REDIRECT,
+            "timezone": hub.settings().get("timezone", "America/Sao_Paulo")}
+
+
+@app.post("/api/hub/apps/{provider}")
+def hub_save_app(provider: str, body: dict):
+    if provider not in PROVIDERS:
+        raise HTTPException(404)
+    d = social.load()
+    if body.get("remove"):
+        d["apps"].pop(provider, None)
+    else:
+        i, sec = (body.get("id") or "").strip(), (body.get("secret") or "").strip()
+        if not i or not sec:
+            raise HTTPException(400, "preencha os dois campos")
+        d["apps"][provider] = {"id": i, "secret": sec}
+    social.save(d)
+    return hub_state()
+
+
+@app.get("/oauth/{provider}/start")
+def oauth_start(provider: str):
+    try:
+        return RedirectResponse(social.auth_url(provider))
+    except social.SocialError as e:
+        return HTMLResponse(f"<p style='font-family:system-ui'>{e}</p>", 400)
+
+
+def _oauth_done(state, code, error=None, error_description=None):
+    if error or not code:
+        msg = error_description or error or "login cancelado"
+        return RedirectResponse(f"{social.APP}/#hub/contas?erro=" + __import__("urllib.parse").parse.quote(msg))
+    try:
+        ids = social.finish_auth(state, code)
+        return RedirectResponse(f"{social.APP}/#hub/contas?ok={len(ids)}")
+    except Exception as e:
+        traceback.print_exc()
+        return RedirectResponse(f"{social.APP}/#hub/contas?erro=" + __import__("urllib.parse").parse.quote(str(e)[:300]))
+
+
+@app.get("/oauth/meta/callback")
+def oauth_meta(state: str = "", code: str = "", error: str = "", error_description: str = ""):
+    return _oauth_done(state, code, error, error_description)
+
+
+@app.get("/oauth/tiktok/callback/")
+def oauth_tiktok(state: str = "", code: str = "", error: str = "", error_description: str = ""):
+    return _oauth_done(state, code, error, error_description)
+
+
+@app.delete("/api/hub/accounts/{acc_id}")
+def hub_remove_account(acc_id: str):
+    d = social.load()
+    d["accounts"] = [a for a in d["accounts"] if a["id"] != acc_id]
+    social.save(d)
+    return {"ok": True}
 
 
 @app.post("/api/hub/settings")
 def hub_save_settings(body: dict):
     st = hub.settings()
-    if "api_key" in body:
-        k = (body["api_key"] or "").strip()
-        if k:
-            profs = _hub(hub.call, "GET", "/api/uploadposts/users", api_key=k)   # valida antes de salvar
-            st["api_key"] = k
-            if not st.get("default_profile") and profs.get("profiles"):
-                st["default_profile"] = profs["profiles"][0]["username"]
-        else:
-            st.pop("api_key", None)
-    for f in ("timezone", "default_profile"):
-        if f in body:
-            st[f] = body[f]
+    if body.get("timezone"):
+        st["timezone"] = body["timezone"]
     hub.save_settings(st)
-    hub.clear_cache()
-    return hub_settings()
+    return hub_state()
 
 
-@app.get("/api/hub/profiles")
-def hub_profiles(force: bool = False):
-    return _hub(hub.profiles, force)
+@app.get("/api/hub/accounts/{acc_id}/metrics")
+def hub_account_metrics(acc_id: str):
+    return _hub(hub.account_metrics, acc_id)
 
 
-@app.post("/api/hub/profiles")
-def hub_new_profile(body: dict):
-    u = (body.get("username") or "").strip()
-    if not re.fullmatch(r"[\w@-]{2,60}", u):
-        raise HTTPException(400, "nome do perfil: só letras, números, _, @ e -")
-    return _hub(hub.create_profile, u, body.get("display_name", ""))
-
-
-@app.post("/api/hub/profiles/{username}/connect")
-def hub_connect(username: str, body: dict | None = None):
-    return {"url": _hub(hub.connect_url, username, (body or {}).get("platforms"))}
-
-
-@app.get("/api/hub/analytics/{username}")
-def hub_analytics(username: str, platforms: str = ""):
-    return _hub(hub.account_analytics, username, [p for p in platforms.split(",") if p])
+@app.get("/api/hub/accounts/{acc_id}/tiktok-info")
+def hub_tiktok_info(acc_id: str):
+    """Dados do criador exigidos pelo TikTok antes de postar (apelido, privacidade permitida, limites)."""
+    acc = social.account(acc_id)
+    if not acc or acc["platform"] != "tiktok":
+        raise HTTPException(404)
+    return _hub(social.tt_creator_info, acc)
 
 
 @app.get("/api/hub/videos")
@@ -509,26 +550,29 @@ def hub_posts():
 @app.post("/api/hub/posts")
 async def hub_new_post(data: str = Form(...), video: UploadFile | None = File(None), cover: UploadFile | None = File(None)):
     d = json.loads(data)
-    if not d.get("profile"):
-        raise HTTPException(400, "escolha o perfil")
-    if not d.get("platforms"):
-        raise HTTPException(400, "escolha pelo menos uma rede")
+    if not d.get("targets"):
+        raise HTTPException(400, "escolha pelo menos uma conta")
+    for t in d["targets"]:
+        acc = social.account(t.get("account"))
+        if acc and acc["platform"] == "tiktok" and (t.get("options") or {}).get("mode") == "direct" \
+                and not (t.get("options") or {}).get("privacy"):
+            raise HTTPException(400, "TikTok: escolha quem pode ver o vídeo")
     if d.get("scheduled"):
         try:
-            if hub.to_utc(d["scheduled"], d.get("timezone")) < time.time() + 60:
-                raise HTTPException(400, "o horário agendado precisa ser no futuro")
+            if hub.to_utc(d["scheduled"], d.get("timezone")) < time.time() + 11 * 60:
+                raise HTTPException(400, "agende para pelo menos 11 minutos à frente")
         except ValueError:
             raise HTTPException(400, "data/hora inválida")
     hub.DIR.mkdir(parents=True, exist_ok=True)
     hub.COVERS.mkdir(parents=True, exist_ok=True)
     src = d.get("source") or {}
-    if video and video.filename:                     # vídeo enviado do computador
+    if video and video.filename:
         up = hub.DIR / "uploads"; up.mkdir(exist_ok=True)
         dst = up / f"{int(time.time())}-{re.sub(r'[^\w.-]', '_', video.filename)}"
         with dst.open("wb") as f:
             shutil.copyfileobj(video.file, f, 1024 * 1024)
         d["video"] = str(dst)
-    elif src.get("project") and src.get("clip"):     # corte do app
+    elif src.get("project") and src.get("clip"):
         p = _get(src["project"])
         c = _clip(p, src["clip"])
         if not c.get("file"):
@@ -543,11 +587,8 @@ async def hub_new_post(data: str = Form(...), video: UploadFile | None = File(No
         cf = hub.COVERS / f"{int(time.time() * 1000)}.jpg"
         cf.write_bytes(await cover.read())
         d["cover_file"] = str(cf)
-        if not d.get("thumb"):
-            d["thumb"] = "/api/hub/cover/" + cf.name
-    post = hub.new_post(d)
-    threading.Thread(target=hub.submit, args=(post["id"],), daemon=True).start()
-    return post
+        d.setdefault("thumb", "/api/hub/cover/" + cf.name)
+    return _hub(hub.new_post, d)
 
 
 @app.get("/api/hub/cover/{name}")
@@ -560,10 +601,9 @@ def hub_cover(name: str):
 
 @app.post("/api/hub/posts/{post_id}/retry")
 def hub_retry(post_id: str):
-    p = hub.get_post(post_id)
-    if not p or p["status"] not in ("falhou",):
-        raise HTTPException(400, "só dá para reenviar posts que falharam")
-    threading.Thread(target=hub.submit, args=(post_id,), daemon=True).start()
+    if not hub.get_post(post_id):
+        raise HTTPException(404)
+    hub.retry(post_id)
     return {"ok": True}
 
 
@@ -572,10 +612,7 @@ def hub_refresh(post_id: str):
     p = hub.get_post(post_id)
     if not p:
         raise HTTPException(404)
-    _hub(hub.refresh_status, p)
-    p = hub.get_post(post_id)
-    if p["status"] in ("publicado", "parcial"):
-        _hub(hub.refresh_metrics, p)
+    hub.refresh_metrics(p)
     return hub.get_post(post_id)
 
 
@@ -590,9 +627,9 @@ def hub_cancel(post_id: str):
     p = hub.get_post(post_id)
     if not p:
         raise HTTPException(404)
-    if p["status"] == "agendado":
+    if p["status"] in ("agendado", "parcial") and any(t["status"] == "agendado" for t in p["targets"]):
         _hub(hub.cancel, post_id)
-    else:                                            # só tira da lista local
+    else:
         with hub.LOCK:
             hub.save_posts([x for x in hub.load_posts() if x["id"] != post_id])
     return {"ok": True}

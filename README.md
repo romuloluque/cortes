@@ -27,3 +27,13 @@ Cole um link ou arraste um vídeo, escolha quantos cortes quer e, se quiser, dig
 5. O render monta cada quadro em Python e codifica com o hardware do Mac.
 
 Os vídeos ficam em `data/projects/`.
+
+## Publicar nas redes (sem intermediários)
+
+O app fala direto com as APIs oficiais. Em **Contas**, cada rede tem um passo a passo para criar o seu app de desenvolvedor (uma vez) e conectar as contas:
+
+- **YouTube**: projeto no Google Cloud, cliente OAuth do tipo "App para computador". Publica público e agenda sozinho.
+- **Instagram + Facebook**: app na Meta (modo Desenvolvimento serve para as suas contas). Instagram precisa ser conta Profissional ligada a uma Página. O Instagram não agenda pela API: o Mac publica na hora (deixe ligado).
+- **TikTok**: app Desktop com Login Kit + Content Posting API. Sem auditoria do TikTok, o padrão é enviar para os rascunhos do app do TikTok.
+
+As chaves e os acessos ficam em `data/hub/` (fora do git).

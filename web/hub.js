@@ -84,18 +84,37 @@ details.per summary{cursor:pointer;font-weight:600;font-size:13.5px}
 `;
 document.head.appendChild(css);
 
-let S = null, PROFILES = null, timerH = null, view = null;
+let ST = null, timerH = null, view = null;
 const main = () => $("#main");
+const PROV = {
+  google: {n: "YouTube", pl: ["youtube"], idL: "ID do cliente (Client ID)", secL: "Chave secreta do cliente (Client secret)",
+    steps: [
+      `Abra <a href="https://console.cloud.google.com/projectcreate" target="_blank">console.cloud.google.com</a> e crie um projeto (ex.: “Cortes”).`,
+      `Em <b>APIs e serviços → Biblioteca</b>, ative a <b>YouTube Data API v3</b>.`,
+      `Em <b>Google Auth Platform</b> (tela de consentimento): tipo <b>Externo</b>, preencha nome e e-mail. Depois clique em <b>Publicar app</b> (em produção) — no modo “Teste” o acesso expira a cada 7 dias.`,
+      `Em <b>Clientes → Criar cliente</b>, escolha o tipo <b>App para computador</b> (Desktop). Copie o ID e a chave secreta e cole abaixo.`,
+      `Ao conectar, o Google avisa que o app não é verificado: clique em <b>Avançado → Acessar</b> (o app é seu).`]},
+  meta: {n: "Instagram + Facebook", pl: ["instagram", "facebook"], idL: "ID do app", secL: "Chave secreta do app",
+    steps: [
+      `O Instagram precisa ser conta <b>Profissional</b> (Criador ou Empresa) e estar <b>ligado a uma Página</b> do Facebook.`,
+      `Abra <a href="https://developers.facebook.com/apps/creation/" target="_blank">developers.facebook.com</a> → <b>Criar app</b> → caso de uso <b>Outro</b> → tipo <b>Empresa</b>.`,
+      `Adicione o produto <b>Login do Facebook</b>. Em <b>Configurações</b>, no campo <b>URIs de redirecionamento do OAuth válidos</b>, cole o endereço abaixo.`,
+      `Adicione também o produto <b>Instagram</b> (API com login do Facebook).`,
+      `Em <b>Configurações do app → Básico</b>, copie o <b>ID do app</b> e a <b>Chave secreta</b>. Pode deixar o app em modo Desenvolvimento: funciona para as suas contas.`],
+    redirect: "meta"},
+  tiktok: {n: "TikTok", pl: ["tiktok"], idL: "Client key", secL: "Client secret",
+    steps: [
+      `Abra <a href="https://developers.tiktok.com/apps/" target="_blank">developers.tiktok.com</a> → <b>Manage apps → Connect an app</b>.`,
+      `Em plataforma, marque <b>Desktop</b>. Adicione os produtos <b>Login Kit</b> e <b>Content Posting API</b> (ative <i>Direct Post</i> se quiser postar direto).`,
+      `No Login Kit, em <b>Redirect URI</b> (Desktop), cole o endereço abaixo.`,
+      `Marque os escopos <b>user.info.basic, user.info.stats, video.upload, video.publish, video.list</b>.`,
+      `Em <b>Sandbox</b>, adicione sua conta do TikTok como usuário de teste. Copie <b>Client key</b> e <b>Client secret</b>.`],
+    redirect: "tiktok",
+    note: `Enquanto o TikTok não auditar o app, o “post direto” só sai <b>privado</b> (e a conta precisa estar privada). Por isso o padrão aqui é <b>enviar para os rascunhos</b>: o vídeo chega no app do TikTok e você publica de lá.`},
+};
 
-async function ensure() {
-  S = await api("/api/hub/settings");
-  if (!S.connected) return false;
-  if (!PROFILES) { try { PROFILES = await api("/api/hub/profiles") } catch (e) { PROFILES = []; toast(e.message) } }
-  return true;
-}
-const profile = u => (PROFILES || []).find(p => p.username === u);
-const connected = p => Object.entries(p?.social_accounts || {}).filter(([k, v]) => v && typeof v === "object").map(([k, v]) => [k, v]);
-
+async function state() { ST = await api("/api/hub/state"); return ST }
+const accounts = () => ST?.accounts || [];
 function leave() { clearTimeout(timerH); view = null }
 
 async function route(h) {
@@ -104,89 +123,77 @@ async function route(h) {
   view = path;
   document.title = "Hub · Cortes";
   if (path === "canais") return channelsView();
+  const qs = new URLSearchParams(q || "");
+  if (qs.get("ok")) { toast(`Conectado ✓ (${qs.get("ok")} conta${qs.get("ok") > 1 ? "s" : ""})`); history.replaceState(null, "", "#" + path) }
+  if (qs.get("erro")) { toast("Não conectou: " + qs.get("erro")); history.replaceState(null, "", "#" + path) }
   main().innerHTML = `<div class="wrap"><div class="empty"><span class="spin"></span></div></div>`;
-  let ok; try { ok = await ensure() } catch (e) { main().innerHTML = `<div class="wrap"><div class="errbox">${esc(e.message)}</div></div>`; return }
-  if (!ok) return onboarding();
+  try { await state() } catch (e) { main().innerHTML = `<div class="wrap"><div class="errbox">${esc(e.message)}</div></div>`; return }
   if (path === "hub/contas") return accountsView();
-  if (path === "hub/novo") return composer(new URLSearchParams(q || "").get("v"));
+  if (!accounts().length && path !== "hub") return accountsView(true);
+  if (path === "hub/novo") return composer(qs.get("v"));
   if (path === "hub/metricas") return metricsView();
   return postsView();
 }
 
-/* ---------------- conectar (uma vez) ---------------- */
-function onboarding() {
-  main().innerHTML = `<div class="wrap"><div class="hero" style="max-width:620px;text-align:left">
-    <h1 style="text-align:center">Todas as suas redes,<br><em>um login só.</em></h1>
-    <p style="text-align:center">Publique, agende e acompanhe TikTok, Instagram, YouTube e outras redes daqui. A ponte oficial com as redes é o Upload-Post.</p>
-    <div class="cardx"><div class="steps3">
-      <div>Crie sua conta grátis em <a href="https://app.upload-post.com" target="_blank" style="color:var(--acc);font-weight:700">upload-post.com</a> (o plano grátis permite 10 envios por mês).</div>
-      <div>No painel deles, abra <b>API Keys</b> e copie sua chave.</div>
-      <div>Cole aqui. Ela fica salva só no seu Mac.</div></div>
-      <div class="inbox"><input type="text" id="hk" placeholder="cole a chave da API aqui" autocomplete="off" spellcheck="false"><button class="btn pri" id="hkb" onclick="Hub.saveKey()">Conectar</button></div>
-      <p class="hint" style="margin:12px 0 0">Depois disso você conecta o TikTok, Instagram, YouTube… uma única vez, pela aba Contas.</p></div>
-  </div></div>`;
-  $("#hk").onkeydown = e => e.key === "Enter" && saveKey();
-}
-async function saveKey() {
-  const k = $("#hk").value.trim(); if (!k) return;
-  const b = $("#hkb"); b.disabled = true; b.innerHTML = `<span class="spin"></span>Verificando…`;
-  try { await postJSON("/api/hub/settings", {api_key: k}); PROFILES = null; toast("Conectado ✓"); location.hash = "hub/contas" }
-  catch (e) { toast(e.message); b.disabled = false; b.textContent = "Conectar" }
-}
-
 /* ---------------- contas ---------------- */
-async function accountsView(force) {
-  if (force) PROFILES = await api("/api/hub/profiles?force=true");
+function accountsView(firstTime) {
+  view = "hub/contas";
   const tzs = ["America/Sao_Paulo", "America/Manaus", "America/Fortaleza", "America/Recife", "America/Cuiaba", "America/Rio_Branco", "America/Noronha", "Europe/Lisbon", "America/New_York"];
   main().innerHTML = `<div class="wrap">
-    <div class="hubh"><div><h1>Contas</h1><div class="meta">Cada perfil junta um conjunto de redes (por exemplo: um perfil por canal ou cliente).</div></div>
-      <div class="pacts"><button class="btn" onclick="Hub.accounts(true)">${I.redo}Atualizar</button><button class="btn" onclick="Hub.newProfile()">+ Novo perfil</button></div></div>
-    <div class="prof">${(PROFILES || []).map(p => {
-      const accs = connected(p);
-      return `<div class="cardx"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
-          <div><div style="font-weight:800;font-size:17px">${esc(p.display_name || p.username)}</div><div class="hint">perfil: ${esc(p.username)}${S.default_profile === p.username ? " · padrão" : ""}</div></div>
-          <div class="pacts">${S.default_profile !== p.username ? `<button class="btn sm ghost" onclick="Hub.setDefault('${esc(p.username)}')">Tornar padrão</button>` : ""}
-            <button class="btn sm pri" onclick="Hub.connect('${esc(p.username)}')">Conectar redes</button></div></div>
-        <div class="accs" style="margin-top:14px">${accs.length ? accs.map(([k, a]) => `<div class="acc">${a.social_images ? `<img src="${esc(a.social_images)}" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ""}${plIcon(k, 18)}<div><div class="h">${esc(a.handle || a.display_name || PL[k]?.n || k)}</div>${a.reauth_required ? `<div class="w">⚠ reconectar</div>` : `<div class="hint">${PL[k]?.n || k}</div>`}</div></div>`).join("")
-          : `<div class="hint">Nenhuma rede conectada ainda. Clique em <b>Conectar redes</b>.</div>`}</div></div>`;
-    }).join("") || `<div class="cardx"><div class="hint">Nenhum perfil ainda.</div><button class="btn pri" style="margin-top:10px" onclick="Hub.newProfile()">Criar o primeiro perfil</button></div>`}</div>
-    <div class="cardx" style="margin-top:22px"><h4 style="margin:0 0 12px;font-size:12px;text-transform:uppercase;letter-spacing:.6px;color:var(--mute2)">Configurações</h4>
-      <div class="fgrid" style="grid-template-columns:1fr 1fr auto;align-items:end">
-        <label class="field">Fuso horário dos agendamentos<select id="tz" onchange="Hub.saveTz(this.value)">${tzs.map(t => `<option ${t === S.timezone ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <div class="field">Chave da API<div style="padding:9px 0;color:var(--text)">${esc(S.key_hint)} <span class="hint">· salva só neste Mac</span></div></div>
-        <button class="btn ghost" onclick="Hub.disconnect()">Desconectar</button></div></div></div>`;
+    <div class="hubh"><div><h1>Contas</h1><div class="meta">O app fala direto com cada rede, sem intermediários. Configure uma vez por rede e conecte suas contas.</div></div></div>
+    ${firstTime ? `<div class="cardx" style="margin-bottom:16px;border-color:#ffd60a55">👋 Para publicar, conecte pelo menos uma rede abaixo. Leva uns 10 minutos por rede, uma única vez.</div>` : ""}
+    <div class="prof">${Object.entries(PROV).map(([k, P]) => provCard(k, P)).join("")}</div>
+    <div class="cardx" style="margin-top:22px"><div class="fgrid" style="grid-template-columns:1fr 2fr;align-items:end">
+      <label class="field">Fuso horário dos agendamentos<select onchange="Hub.saveTz(this.value)">${tzs.map(t => `<option ${t === ST.timezone ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <div class="hint">As chaves e os acessos ficam salvos só neste Mac (pasta <b>data/hub</b>, fora do GitHub).</div></div></div></div>`;
 }
-async function connectProfile(u) {
-  const w = window.open("about:blank", "_blank");
-  try { const r = await postJSON(`/api/hub/profiles/${encodeURIComponent(u)}/connect`); if (w) w.location = r.url; else location.href = r.url;
-    toast("Conecte as redes na janela que abriu e depois clique em Atualizar") }
-  catch (e) { w && w.close(); toast(e.message) }
+function provCard(k, P) {
+  const app = ST.apps[k] || {}, accs = accounts().filter(a => P.pl.includes(a.platform));
+  const stepOpen = !app.configured;
+  return `<div class="cardx">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:10px">${P.pl.map(p => plIcon(p, 24)).join("")}<div><div style="font-weight:800;font-size:17px">${P.n}</div>
+        <div class="hint">${app.configured ? `<span style="color:var(--good)">● app configurado</span>` : "○ app ainda não configurado"} · ${accs.length} conta${accs.length === 1 ? "" : "s"} conectada${accs.length === 1 ? "" : "s"}</div></div></div>
+      ${app.configured ? `<a class="btn pri" href="/oauth/${k}/start">+ Conectar conta</a>` : ""}</div>
+    ${accs.length ? `<div class="accs" style="margin-top:14px">${accs.map(a => `<div class="acc">${a.avatar ? `<img src="${esc(a.avatar)}" referrerpolicy="no-referrer" onerror="this.style.display='none'">` : ""}${plIcon(a.platform, 18)}
+      <div><div class="h">${esc(a.name || a.handle || a.platform)}</div>${a.reauth ? `<div class="w">⚠ <a href="/oauth/${k}/start" style="color:inherit">reconectar</a></div>` : `<div class="hint">${PL[a.platform]?.n}</div>`}</div>
+      <button class="btn sm ghost" title="desconectar" onclick="Hub.rmAcc('${a.id}')">×</button></div>`).join("")}</div>` : ""}
+    ${P.note ? `<div class="hint" style="margin-top:12px;background:var(--s2);padding:10px 12px;border-radius:10px">ℹ️ ${P.note}</div>` : ""}
+    <details class="per" style="margin-top:14px" ${stepOpen ? "open" : ""}><summary>${app.configured ? "Chaves do app" : "Como configurar (uma vez)"}</summary>
+      <ol style="margin:12px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:13.5px;line-height:1.5">${P.steps.map(x => `<li>${x}</li>`).join("")}</ol>
+      ${P.redirect ? `<div class="field" style="margin-top:12px">Endereço de retorno (copie e cole no app da rede)<div style="display:flex;gap:6px"><input type="text" readonly value="${esc(ST.redirects[P.redirect])}" style="flex:1;font-family:ui-monospace,monospace;font-size:12.5px"><button class="btn sm" onclick="Hub.copy('${esc(ST.redirects[P.redirect])}')">${I.copy}Copiar</button></div></div>` : ""}
+      <div class="fgrid" style="grid-template-columns:1fr 1fr auto;align-items:end;margin-top:12px">
+        <label class="field">${P.idL}<input type="text" id="ai_${k}" placeholder="${app.configured ? esc(app.id_hint) + "… (salvo)" : ""}" autocomplete="off" spellcheck="false"></label>
+        <label class="field">${P.secL}<input type="password" id="as_${k}" placeholder="${app.configured ? "•••••• (salvo)" : ""}" autocomplete="off"></label>
+        <button class="btn ${app.configured ? "" : "pri"}" onclick="Hub.saveApp('${k}')">Salvar</button></div>
+      ${app.configured ? `<button class="btn sm ghost" style="margin-top:10px" onclick="Hub.rmApp('${k}')">Apagar chaves deste app</button>` : ""}
+    </details></div>`;
 }
-function newProfile() {
-  modal(`<h3>Novo perfil</h3><div class="hint">Um perfil agrupa redes (ex.: "canal-gta", "cliente-x"). O nome não pode ser trocado depois.</div>
-    <div class="fgrid" style="grid-template-columns:1fr 1fr;margin-top:14px">
-      <label class="field">Identificador<input type="text" id="np_u" placeholder="ex: meu-canal"></label>
-      <label class="field">Nome para exibir<input type="text" id="np_d" placeholder="ex: Meu Canal"></label></div>
-    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn pri" onclick="Hub.createProfile()">Criar</button></div>`);
+async function saveApp(k) {
+  const id = $("#ai_" + k).value.trim(), secret = $("#as_" + k).value.trim();
+  if (!id || !secret) return toast("Preencha os dois campos");
+  try { ST = await postJSON(`/api/hub/apps/${k}`, {id, secret}); toast("Chaves salvas. Agora clique em “Conectar conta”."); accountsView() } catch (e) { toast(e.message) }
 }
-async function createProfile() {
-  try { await postJSON("/api/hub/profiles", {username: $("#np_u").value.trim(), display_name: $("#np_d").value.trim()}); closeModal(); toast("Perfil criado"); accountsView(true) }
-  catch (e) { toast(e.message) }
-}
-async function setDefault(u) { S = await postJSON("/api/hub/settings", {default_profile: u}); accountsView() }
-async function saveTz(t) { S = await postJSON("/api/hub/settings", {timezone: t}); toast("Fuso salvo") }
-async function disconnect() { if (!confirm("Desconectar a conta do Upload-Post deste app? (os posts já feitos continuam nas redes)")) return; await postJSON("/api/hub/settings", {api_key: ""}); PROFILES = null; route("hub") }
+async function rmApp(k) { if (!confirm("Apagar as chaves deste app? As contas conectadas param de funcionar.")) return; ST = await postJSON(`/api/hub/apps/${k}`, {remove: true}); accountsView() }
+async function rmAcc(id) { if (!confirm("Desconectar esta conta do app? (nada é apagado na rede)")) return; await api(`/api/hub/accounts/${id}`, {method: "DELETE"}); await state(); accountsView() }
+async function saveTz(t) { ST = await postJSON("/api/hub/settings", {timezone: t}); toast("Fuso salvo") }
 
 /* ---------------- publicar ---------------- */
-let C = null;   // estado do compositor
+let C = null;
 async function composer(pre) {
   const vids = await api("/api/hub/videos");
-  const prof = profile(S.default_profile) ? S.default_profile : (PROFILES[0]?.username || "");
-  C = {video: null, file: null, cover: null, coverMs: null, profile: prof, platforms: [], title: "", caption: "", tags: [], per: {}, when: "now", sched: "", vids};
+  const accs = accounts().filter(a => !a.reauth);
+  C = {video: null, file: null, cover: null, coverMs: null, sel: accs.filter(a => a.platform !== "facebook").map(a => a.id), title: "", caption: "", tags: [],
+       per: {}, when: "now", sched: "", vids, tt: {}, ttInfo: {}};
   if (pre) { const [p, c] = pre.split(":"); const v = vids.find(x => x.project === p && x.clip === c); if (v) pickVideo(v, true) }
   renderComposer();
+  accs.filter(a => a.platform === "tiktok").forEach(a => loadTT(a.id));
 }
-function splitCaption(text) {     // separa hashtags do texto gerado pela IA
+async function loadTT(id) {
+  try { C.ttInfo[id] = await api(`/api/hub/accounts/${id}/tiktok-info`) } catch (e) { C.ttInfo[id] = {error: e.message} }
+  if (view === "hub/novo") renderComposer();
+}
+function splitCaption(text) {
   const tags = (text.match(/#[\p{L}\p{N}_]+/gu) || []).map(t => t.slice(1));
   return {text: text.replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s+$/g, "").trim(), tags};
 }
@@ -197,22 +204,38 @@ function pickVideo(v, silent) {
   C.cover = null; C.coverMs = null;
   if (!silent) renderComposer();
 }
+const selPl = () => [...new Set(accounts().filter(a => C.sel.includes(a.id)).map(a => a.platform))];
+function ttPanel(a) {
+  const o = C.tt[a.id] = Object.assign({mode: "inbox", privacy: "", disable_comment: false, disable_duet: false, disable_stitch: false, consent: false}, C.tt[a.id] || {});
+  const info = C.ttInfo[a.id];
+  const dirOk = info && !info.error;
+  return `<div class="cardx" style="padding:14px"><div style="display:flex;align-items:center;gap:8px;font-weight:700">${plIcon("tiktok", 16)}TikTok · ${esc(info?.creator_nickname || a.name || "")}</div>
+    <div class="seg" style="margin-top:10px"><button class="${o.mode === "inbox" ? "on" : ""}" onclick="Hub.tt('${a.id}','mode','inbox')">Enviar para rascunhos</button><button class="${o.mode === "direct" ? "on" : ""}" onclick="Hub.tt('${a.id}','mode','direct')">Postar direto</button></div>
+    ${o.mode === "inbox" ? `<div class="hint" style="margin-top:8px">O vídeo chega nas notificações do app do TikTok; lá você escolhe música e publica. Funciona sem a auditoria do TikTok.</div>`
+    : !dirOk ? `<div class="hint" style="margin-top:8px;color:var(--bad)">${esc(info?.error || "carregando dados da conta…")}</div>`
+    : `<div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+        <label class="field">Quem pode ver<select onchange="Hub.tt('${a.id}','privacy',this.value)"><option value="">— escolha —</option>${(info.privacy_level_options || []).map(v => `<option value="${v}" ${o.privacy === v ? "selected" : ""}>${{PUBLIC_TO_EVERYONE: "Todo mundo", MUTUAL_FOLLOW_FRIENDS: "Amigos", FOLLOWER_OF_CREATOR: "Seguidores", SELF_ONLY: "Só eu"}[v] || v}</option>`).join("")}</select></label>
+        <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px">
+          ${[["disable_comment", "Desativar comentários", info.comment_disabled], ["disable_duet", "Desativar dueto", info.duet_disabled], ["disable_stitch", "Desativar costura", info.stitch_disabled]].map(([k, n, forced]) =>
+            `<label style="display:flex;gap:6px;align-items:center;${forced ? "opacity:.5" : ""}"><input type="checkbox" ${o[k] || forced ? "checked" : ""} ${forced ? "disabled" : ""} onchange="Hub.tt('${a.id}','${k}',this.checked)">${n}</label>`).join("")}</div>
+        <label style="display:flex;gap:8px;align-items:flex-start;font-size:12.5px;color:var(--mute)"><input type="checkbox" ${o.consent ? "checked" : ""} onchange="Hub.tt('${a.id}','consent',this.checked)">Ao postar, você concorda com a <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/en" target="_blank" style="color:var(--acc)">Confirmação de Uso de Música</a> do TikTok.</label>
+        <div class="hint">Enquanto o app não for auditado pelo TikTok, o post sai privado. O processamento pode levar alguns minutos.</div></div>`}</div>`;
+}
 function renderComposer() {
-  const p = profile(C.profile), accs = Object.fromEntries(connected(p));
-  if (!C.platforms.length) C.platforms = ["tiktok", "instagram", "youtube"].filter(k => accs[k] && !accs[k].reauth_required);
-  C.platforms = C.platforms.filter(k => accs[k]);
+  const accs = accounts();
   const src = C.file ? URL.createObjectURL(C.file) : C.video?.url;
   const capLen = (C.caption + (C.tags.length ? "\n\n" + C.tags.map(t => "#" + t).join(" ") : "")).length;
-  const minDt = new Date(Date.now() + 5 * 60000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const minDt = new Date(Date.now() + 12 * 60000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const pls = selPl(), dur = C.video?.duration;
   main().innerHTML = `<div class="wrap">
-    <div class="hubh"><div><h1>Publicar</h1><div class="meta">Escolha o vídeo, ajuste o texto e a capa, e publique agora ou agende.</div></div></div>
+    <div class="hubh"><div><h1>Publicar</h1><div class="meta">Escolha o vídeo, as contas, o texto e a capa. Publique agora ou agende.</div></div></div>
     <div class="cmp">
       <div>
         ${src ? `<div class="vprev"><video id="cv" src="${src}" ${C.video ? `poster="${C.video.thumb}"` : ""} controls playsinline preload="auto"></video></div>
           <div class="covrow">${C.cover ? `<div class="covthumb" style="background-image:url(${C.cover.url})"></div>` : ""}
             <div style="display:flex;flex-direction:column;gap:6px;flex:1"><button class="btn sm" onclick="Hub.grabCover()">📸 Usar este quadro como capa</button>
-            <label class="btn sm ghost" style="justify-content:center">Enviar imagem de capa<input type="file" accept="image/*" hidden onchange="Hub.coverFile(this.files[0])"></label></div></div>
-          ${C.cover ? `<div class="hint" style="margin-top:6px">Capa definida${C.coverMs != null ? ` no segundo ${(C.coverMs / 1000).toFixed(1)}` : ""}. Vai para Instagram, YouTube e TikTok (quando a conta permite).</div>` : ""}
+            <label class="btn sm ghost" style="justify-content:center">Enviar imagem de capa (YouTube)<input type="file" accept="image/jpeg,image/png" hidden onchange="Hub.coverFile(this.files[0])"></label></div></div>
+          ${C.cover ? `<div class="hint" style="margin-top:6px">${C.coverMs != null ? `Capa no segundo ${(C.coverMs / 1000).toFixed(1)}: vale para YouTube, Instagram e TikTok.` : "Imagem própria: vale só para o YouTube (Instagram e TikTok usam um quadro do vídeo)."}</div>` : ""}
           <button class="btn sm ghost" style="margin-top:10px;width:100%;justify-content:center" onclick="Hub.changeVideo()">Trocar vídeo</button>`
         : `<div class="cardx"><div style="font-weight:700;margin-bottom:10px">Escolha um corte</div>
             ${C.vids.length ? `<div class="vpick">${C.vids.map((v, i) => `<div class="vp" style="background-image:url('${v.thumb}')" onclick="Hub.pick(${i})" title="${esc(v.project_title)}"><span>${esc(v.title)}</span></div>`).join("")}</div>` : `<div class="hint">Nenhum corte renderizado ainda.</div>`}
@@ -220,30 +243,27 @@ function renderComposer() {
             <label class="filebtn">${I.upload}<span>Enviar um vídeo do computador</span><input type="file" accept="video/*" hidden onchange="Hub.videoFile(this.files[0])"></label></div>`}
       </div>
       <div style="display:flex;flex-direction:column;gap:16px">
-        <label class="field">Perfil<select id="cp" onchange="Hub.setProf(this.value)">${PROFILES.map(x => `<option value="${esc(x.username)}" ${x.username === C.profile ? "selected" : ""}>${esc(x.display_name || x.username)}</option>`).join("")}</select></label>
-        <div class="field">Redes<div class="plsel">${VIDEO_PL.map(k => {
-          const a = accs[k];
-          return `<div class="plb ${C.platforms.includes(k) ? "on" : ""} ${a ? "" : "dis"}" onclick="${a ? `Hub.togglePl('${k}')` : `location.hash='hub/contas'`}" title="${a ? "" : "conectar na aba Contas"}">${plIcon(k, 17)}${PL[k].n}${a ? (a.reauth_required ? `<small style="color:var(--warn)">⚠ reconectar</small>` : `<small>${esc(a.handle ? "@" + a.handle.replace(/^@/, "") : "")}</small>`) : "<small>conectar</small>"}</div>`;
-        }).join("")}</div></div>
-        <label class="field">Título <span class="hint">(YouTube e capa)</span><input type="text" id="ct" value="${esc(C.title)}" maxlength="100"></label>
+        <div class="field">Publicar em <a href="#hub/contas" class="hint" style="margin-left:auto">gerenciar contas</a><div class="plsel">${accs.map(a => `<div class="plb ${C.sel.includes(a.id) ? "on" : ""} ${a.reauth ? "dis" : ""}" onclick="${a.reauth ? "location.hash='hub/contas'" : `Hub.toggleAcc('${a.id}')`}">${plIcon(a.platform, 17)}${esc(a.name || PL[a.platform].n)}<small>${a.reauth ? "⚠ reconectar" : PL[a.platform].n}</small></div>`).join("")}
+          <a class="plb" href="#hub/contas" style="text-decoration:none"><small>+ conectar</small></a></div>
+          ${pls.includes("facebook") && dur > 90 ? `<div class="hint" style="color:var(--warn)">⚠ Reels do Facebook aceitam no máximo 90 s; este vídeo tem ${Math.round(dur)} s.</div>` : ""}</div>
+        ${accs.filter(a => C.sel.includes(a.id) && a.platform === "tiktok").map(ttPanel).join("")}
+        <label class="field">Título <span class="hint">(YouTube e Facebook)</span><input type="text" id="ct" value="${esc(C.title)}" maxlength="100"></label>
         <label class="field">Legenda do post<textarea id="cc" rows="4" placeholder="Escreva a legenda…">${esc(C.caption)}</textarea>
           <div class="cnt ${capLen > 2200 ? "over" : ""}" id="ccn">${capLen} / 2200</div></label>
         <div class="field">Hashtags<div class="tags" id="tg">${C.tags.map((t, i) => `<span class="tag2">#${esc(t)}<button onclick="Hub.rmTag(${i})">×</button></span>`).join("")}<input id="ti" placeholder="${C.tags.length ? "" : "digite e aperte Enter (ex: gta6)"}"></div></div>
-        <details class="per" ${Object.keys(C.per).length ? "open" : ""}><summary>Ajustar por rede (opcional)</summary>
+        ${pls.some(k => ["instagram", "youtube"].includes(k)) ? `<details class="per" ${Object.keys(C.per).length ? "open" : ""}><summary>Ajustar por rede (opcional)</summary>
           <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
-            ${C.platforms.includes("tiktok") ? `<label class="field">${plIcon("tiktok")} Legenda só no TikTok<textarea rows="2" data-per="tiktok.caption" placeholder="vazio = igual à legenda">${esc(C.per.tiktok?.caption || "")}</textarea></label>` : ""}
-            ${C.platforms.includes("instagram") ? `<label class="field">${plIcon("instagram")} Legenda só no Instagram<textarea rows="2" data-per="instagram.caption" placeholder="vazio = igual à legenda">${esc(C.per.instagram?.caption || "")}</textarea></label>` : ""}
-            ${C.platforms.includes("youtube") ? `<label class="field">${plIcon("youtube")} Título no YouTube<input type="text" data-per="youtube.title" maxlength="100" placeholder="vazio = título acima" value="${esc(C.per.youtube?.title || "")}"></label>
+            ${pls.includes("instagram") ? `<label class="field">${plIcon("instagram")} Legenda só no Instagram<textarea rows="2" data-per="instagram.caption" placeholder="vazio = igual à legenda">${esc(C.per.instagram?.caption || "")}</textarea></label>` : ""}
+            ${pls.includes("youtube") ? `<label class="field">${plIcon("youtube")} Título no YouTube<input type="text" data-per="youtube.title" maxlength="100" placeholder="vazio = título acima" value="${esc(C.per.youtube?.title || "")}"></label>
               <label class="field">Visibilidade no YouTube<select data-per="youtube.privacy">${[["public", "Público"], ["unlisted", "Não listado"], ["private", "Privado"]].map(([v, n]) => `<option value="${v}" ${(C.per.youtube?.privacy || "public") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>` : ""}
-            ${!C.platforms.some(k => ["tiktok", "instagram", "youtube"].includes(k)) ? `<div class="hint">Escolha TikTok, Instagram ou YouTube para ajustes por rede.</div>` : ""}
-          </div></details>
+          </div></details>` : ""}
         <div class="field">Quando<div class="when">
           <div class="seg"><button class="${C.when === "now" ? "on" : ""}" onclick="Hub.setWhen('now')">Agora</button><button class="${C.when === "sched" ? "on" : ""}" onclick="Hub.setWhen('sched')">Agendar</button></div>
           ${C.when === "sched" ? `<input type="datetime-local" id="cs" min="${minDt}" value="${C.sched || ""}" style="color-scheme:dark">
             ${[["hoje 18h", 0, 18], ["hoje 21h", 0, 21], ["amanhã 12h", 1, 12], ["amanhã 19h", 1, 19]].map(([n, d, h]) => `<span class="chip" onclick="Hub.quick(${d},${h})">${n}</span>`).join("")}` : ""}
-        </div>${C.when === "sched" ? `<div class="hint">Fuso: ${esc(S.timezone)}</div>` : ""}</div>
+        </div>${C.when === "sched" ? `<div class="hint">Fuso: ${esc(ST.timezone)}. ${pls.some(k => ["youtube", "facebook"].includes(k)) ? "YouTube e Facebook agendam sozinhos. " : ""}${pls.some(k => ["instagram", "tiktok"].includes(k)) ? "<b>Instagram e TikTok são publicados pelo seu Mac: deixe-o ligado com o app aberto no horário.</b>" : ""}</div>` : ""}</div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:4px"><button class="btn pri" id="pub" style="padding:12px 22px;font-size:15px" onclick="Hub.publish()">${C.when === "sched" ? "📅 Agendar" : "🚀 Publicar agora"}</button>
-          <span class="hint">${C.platforms.length ? `em ${C.platforms.map(k => PL[k].n).join(", ")}` : "escolha pelo menos uma rede"}</span></div>
+          <span class="hint">${C.sel.length ? `em ${accounts().filter(a => C.sel.includes(a.id)).map(a => PL[a.platform].n).join(", ")}` : "escolha pelo menos uma conta"}</span></div>
       </div></div></div>`;
   bindComposer();
 }
@@ -272,24 +292,40 @@ function coverFile(f) { if (!f) return; C.cover = {blob: f, url: URL.createObjec
 function videoFile(f) { if (!f) return; C.file = f; C.video = null; C.title = f.name.replace(/\.[^.]+$/, ""); renderComposer() }
 async function publish() {
   if (!C.video && !C.file) return toast("Escolha o vídeo");
-  if (!C.platforms.length) return toast("Escolha pelo menos uma rede");
+  if (!C.sel.length) return toast("Escolha pelo menos uma conta");
   if (C.when === "sched" && !C.sched) return toast("Escolha a data e a hora");
   const capLen = (C.caption + (C.tags.length ? "\n\n" + C.tags.map(t => "#" + t).join(" ") : "")).length;
   if (capLen > 2200) return toast("Legenda + hashtags passam de 2200 caracteres");
-  const data = {profile: C.profile, platforms: C.platforms, title: C.title.trim(), caption: C.caption, hashtags: C.tags,
-    per_platform: C.per, scheduled: C.when === "sched" ? C.sched + ":00" : null, timezone: S.timezone, cover_ms: C.coverMs,
+  const targets = [];
+  for (const a of accounts().filter(a => C.sel.includes(a.id))) {
+    const t = {account: a.id};
+    if (a.platform === "tiktok") {
+      const o = C.tt[a.id] || {mode: "inbox"};
+      if (o.mode === "direct") {
+        if (!o.privacy) return toast("TikTok: escolha quem pode ver");
+        if (!o.consent) return toast("TikTok: marque a confirmação de uso de música");
+      }
+      t.options = {mode: o.mode, privacy: o.privacy, disable_comment: o.disable_comment, disable_duet: o.disable_duet, disable_stitch: o.disable_stitch};
+    }
+    targets.push(t);
+  }
+  const data = {targets, title: C.title.trim(), caption: C.caption, hashtags: C.tags, per_platform: C.per,
+    scheduled: C.when === "sched" ? C.sched + ":00" : null, timezone: ST.timezone, cover_ms: C.coverMs,
     source: C.video ? {project: C.video.project, clip: C.video.clip} : null};
   const fd = new FormData(); fd.append("data", JSON.stringify(data));
   if (C.file) fd.append("video", C.file);
   if (C.cover) fd.append("cover", C.cover.blob, "capa.jpg");
-  const b = $("#pub"); b.disabled = true; b.innerHTML = `<span class="spin"></span>${C.file ? "Enviando o vídeo…" : "Enviando…"}`;
+  const b = $("#pub"); b.disabled = true; b.innerHTML = `<span class="spin"></span>Enviando…`;
   try { await api("/api/hub/posts", {method: "POST", body: fd}); toast(C.when === "sched" ? "Agendado ✓" : "Enviando para as redes…"); location.hash = "hub" }
   catch (e) { toast(e.message); b.disabled = false; b.textContent = C.when === "sched" ? "📅 Agendar" : "🚀 Publicar agora" }
 }
-function quick(d, h) { const t = new Date(); t.setDate(t.getDate() + d); t.setHours(h, 0, 0, 0); if (t < Date.now() + 5 * 60000) t.setDate(t.getDate() + 1);
+function quick(d, h) { const t = new Date(); t.setDate(t.getDate() + d); t.setHours(h, 0, 0, 0); if (t < Date.now() + 12 * 60000) t.setDate(t.getDate() + 1);
   C.sched = new Date(t - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16); renderComposer() }
 
 /* ---------------- posts e agenda ---------------- */
+const TST = {aguardando: ["aguardando", "var(--mute)"], enviando: ["enviando…", "var(--acc)"], processando: ["processando…", "var(--acc)"],
+  agendado: ["agendado", "var(--blue)"], publicado: ["publicado", "var(--good)"], rascunho: ["nos rascunhos", "var(--violet)"],
+  falhou: ["falhou", "var(--bad)"], cancelado: ["cancelado", "var(--mute2)"]};
 let ptab = "todos";
 async function postsView() {
   if (view !== "hub") return;
@@ -298,53 +334,54 @@ async function postsView() {
   try { posts = await api("/api/hub/posts") } catch (e) { toast(e.message) }
   if (view !== "hub") return;
   const groups = {todos: posts, agendados: posts.filter(p => p.status === "agendado"), publicados: posts.filter(p => ["publicado", "parcial"].includes(p.status)),
-    andamento: posts.filter(p => ["na fila", "enviando", "publicando"].includes(p.status)), falhas: posts.filter(p => p.status === "falhou")};
+    andamento: posts.filter(p => p.status === "publicando"), falhas: posts.filter(p => p.targets.some(t => t.status === "falhou"))};
   $("#nb-posts").textContent = groups.agendados.length || "";
   const list = groups[ptab] || posts;
-  const tot = k => posts.reduce((a, p) => a + Object.values(p.results || {}).reduce((b, r) => b + ((r.metrics || {})[k] || 0), 0), 0);
+  const tot = k => posts.reduce((a, p) => a + p.targets.reduce((b, t) => b + ((t.metrics || {})[k] || 0), 0), 0);
   const scroll = main().scrollTop;
   main().innerHTML = `<div class="wrap">
-    <div class="hubh"><div><h1>Posts e agenda</h1><div class="meta"><span class="live">ao vivo</span><span class="sep">·</span>atualiza sozinho</div></div>
+    <div class="hubh"><div><h1>Posts e agenda</h1><div class="meta"><span class="live">ao vivo</span><span class="sep">·</span>métricas atualizadas a cada 3 min</div></div>
       <div class="pacts"><a class="btn pri" href="#hub/novo">${I.spark}Publicar</a></div></div>
+    ${!accounts().length ? `<div class="cardx" style="margin-bottom:16px">Nenhuma conta conectada ainda. <a href="#hub/contas" style="color:var(--acc);font-weight:700">Conectar redes →</a></div>` : ""}
     <div class="kpis" style="margin-bottom:20px">
       ${[["Visualizações", "views"], ["Curtidas", "likes"], ["Comentários", "comments"], ["Compartilhamentos", "shares"]].map(([n, k]) => `<div class="kpi"><div class="l">${n}</div><div class="v">${num(tot(k))}</div></div>`).join("")}
       <div class="kpi"><div class="l">Agendados</div><div class="v">${groups.agendados.length}</div></div></div>
     <div class="ptabs">${[["todos", "Todos"], ["agendados", "Agendados"], ["andamento", "Enviando"], ["publicados", "Publicados"], ["falhas", "Falhas"]].map(([k, n]) => `<button class="btn sm ${ptab === k ? "pri" : ""}" onclick="Hub.tab('${k}')">${n} <span style="opacity:.6">${groups[k].length}</span></button>`).join("")}</div>
     <div class="plist2">${list.map(postRow).join("") || `<div class="empty">Nada aqui ainda. <a href="#hub/novo" style="color:var(--acc)">Publicar um corte</a></div>`}</div></div>`;
   main().scrollTop = scroll;
-  timerH = setTimeout(postsView, posts.some(p => ["na fila", "enviando", "publicando"].includes(p.status)) ? 5000 : 15000);
+  timerH = setTimeout(postsView, posts.some(p => p.status === "publicando") ? 4000 : 15000);
 }
 function postRow(p) {
   const [sn, sc] = STATUS[p.status] || [p.status, "var(--mute)"];
-  const m = k => Object.values(p.results || {}).reduce((a, r) => a + ((r.metrics || {})[k] || 0), 0);
-  const hasM = Object.values(p.results || {}).some(r => r.metrics);
+  const m = k => p.targets.reduce((a, t) => a + ((t.metrics || {})[k] || 0), 0);
+  const hasM = p.targets.some(t => t.metrics && Object.keys(t.metrics).length);
+  const errs = p.targets.filter(t => t.error).map(t => `${PL[t.platform]?.n}: ${t.error}`);
+  const warns = p.targets.filter(t => t.warning).map(t => `${PL[t.platform]?.n}: ${t.warning}`);
   return `<div class="prow"><div class="th" style="${p.thumb ? `background-image:url('${p.thumb}')` : ""}"></div>
     <div style="min-width:0"><div class="tt">${esc(p.title || p.caption || "(sem título)")}</div>
       <div class="mt"><span class="stat" style="color:${sc}">${sn}</span>
-        <span>${p.status === "agendado" && p.scheduled_utc ? "📅 " + when(p.scheduled_utc) : when(p.created)}</span>
-        <span>perfil ${esc(p.profile)}</span>
-        ${hasM ? `<span>👁 ${num(m("views"))}</span><span>♥ ${num(m("likes"))}</span><span>💬 ${num(m("comments"))}</span><span>↗ ${num(m("shares"))}</span>` : ""}
-        ${p.error ? `<span style="color:var(--bad)">${esc(p.error.slice(0, 160))}</span>` : ""}
-        ${(p.warnings || []).length ? `<span style="color:var(--warn)" title="${esc(p.warnings.join(" · "))}">⚠ avisos</span>` : ""}</div>
-      <div class="pls">${(p.platforms || []).map(pl => {
-        const r = (p.results || {})[pl] || {}; const [rn, rc] = STATUS[r.status] || [p.status === "agendado" ? "agendado" : "aguardando", "var(--mute)"];
-        const met = r.metrics ? `<span class="m">👁 ${num(r.metrics.views)} · ♥ ${num(r.metrics.likes)}</span>` : "";
-        const tag = r.url ? "a" : "span";
-        return `<${tag} class="plst" ${r.url ? `href="${esc(r.url)}" target="_blank"` : ""} title="${esc(r.error || (r.inbox ? "foi para os rascunhos do TikTok (limite diário)" : ""))}">${plIcon(pl, 14)}<span style="color:${rc}">${r.inbox ? "rascunho" : rn}</span>${met}${r.url ? " ↗" : ""}</${tag}>`;
+        <span>${p.scheduled_utc && ["agendado", "parcial"].includes(p.status) ? "📅 " + when(p.scheduled_utc) : when(p.created)}</span>
+        ${hasM ? `<span>👁 ${num(m("views"))}</span><span>♥ ${num(m("likes"))}</span><span>💬 ${num(m("comments"))}</span>${m("shares") ? `<span>↗ ${num(m("shares"))}</span>` : ""}` : ""}</div>
+      ${errs.length ? `<div class="hint" style="color:var(--bad);margin-top:4px">${esc(errs.join(" · ").slice(0, 300))}</div>` : ""}
+      ${warns.length ? `<div class="hint" style="color:var(--warn);margin-top:4px">${esc(warns.join(" · ").slice(0, 300))}</div>` : ""}
+      <div class="pls">${p.targets.map(t => {
+        const [rn, rc] = TST[t.status] || [t.status, "var(--mute)"];
+        const met = t.metrics && t.metrics.views != null ? `<span class="m">👁 ${num(t.metrics.views)}${t.metrics.likes != null ? " · ♥ " + num(t.metrics.likes) : ""}</span>` : "";
+        const tag = t.url ? "a" : "span";
+        return `<${tag} class="plst" ${t.url ? `href="${esc(t.url)}" target="_blank"` : ""}>${plIcon(t.platform, 14)}<span class="hint" style="color:var(--text)">${esc(t.name || "")}</span><span style="color:${rc}">${rn}</span>${met}${t.url ? " ↗" : ""}</${tag}>`;
       }).join("")}</div></div>
     <div class="pacts">
-      ${p.status === "agendado" ? `<button class="btn sm" onclick="Hub.editPost('${p.id}')">Editar</button><button class="btn sm ghost" onclick="Hub.cancelPost('${p.id}')">Cancelar</button>` : ""}
-      ${p.status === "falhou" ? `<button class="btn sm" onclick="Hub.retry('${p.id}')">Tentar de novo</button>` : ""}
-      ${["publicado", "parcial", "publicando"].includes(p.status) ? `<button class="btn sm ghost" onclick="Hub.refresh('${p.id}')" title="atualizar métricas agora">${I.redo}</button>` : ""}
-      ${["falhou", "cancelado", "publicado", "parcial"].includes(p.status) ? `<button class="btn sm ghost" onclick="Hub.removePost('${p.id}')" title="tirar da lista (não apaga nas redes)">${I.trash}</button>` : ""}
+      ${p.targets.some(t => t.status === "agendado") ? `${p.targets.every(t => !t.native || t.status !== "agendado") ? `<button class="btn sm" onclick="Hub.editPost('${p.id}')">Editar</button>` : ""}<button class="btn sm ghost" onclick="Hub.cancelPost('${p.id}')">Cancelar</button>` : ""}
+      ${p.targets.some(t => t.status === "falhou") ? `<button class="btn sm" onclick="Hub.retry('${p.id}')">Tentar de novo</button>` : ""}
+      ${["publicado", "parcial"].includes(p.status) ? `<button class="btn sm ghost" onclick="Hub.refresh('${p.id}')" title="atualizar métricas agora">${I.redo}</button>` : ""}
+      ${!["publicando", "agendado"].includes(p.status) ? `<button class="btn sm ghost" onclick="Hub.removePost('${p.id}')" title="tirar da lista (não apaga nas redes)">${I.trash}</button>` : ""}
     </div></div>`;
 }
 async function editPost(id) {
   const p = (await api("/api/hub/posts")).find(x => x.id === id); if (!p) return;
-  const dt = p.scheduled ? p.scheduled.slice(0, 16) : "";
-  modal(`<h3>Editar agendamento</h3><div class="hint">Dá para mudar data, título, legenda e hashtags. Para trocar o vídeo ou as redes, cancele e agende de novo.</div>
+  modal(`<h3>Editar agendamento</h3><div class="hint">Dá para mudar data, título, legenda e hashtags (Instagram e TikTok, que o Mac publica na hora).</div>
     <div style="display:flex;flex-direction:column;gap:12px;margin-top:14px">
-      <label class="field">Data e hora (${esc(S.timezone)})<input type="datetime-local" id="ep_d" value="${dt}" style="color-scheme:dark"></label>
+      <label class="field">Data e hora (${esc(ST.timezone)})<input type="datetime-local" id="ep_d" value="${(p.scheduled || "").slice(0, 16)}" style="color-scheme:dark"></label>
       <label class="field">Título<input type="text" id="ep_t" value="${esc(p.title || "")}"></label>
       <label class="field">Legenda<textarea id="ep_c" rows="4">${esc(p.caption || "")}</textarea></label>
       <label class="field">Hashtags (separadas por espaço)<input type="text" id="ep_h" value="${esc((p.hashtags || []).map(t => "#" + t.replace(/^#/, "")).join(" "))}"></label></div>
@@ -355,40 +392,33 @@ async function saveEdit(id) {
   const d = $("#ep_d").value; if (d) body.scheduled = d.length === 16 ? d + ":00" : d;
   try { await patchJSON(`/api/hub/posts/${id}`, body); closeModal(); toast("Agendamento atualizado"); postsView() } catch (e) { toast(e.message) }
 }
-async function cancelPost(id) { if (!confirm("Cancelar este agendamento? O crédito volta para a sua conta.")) return; try { await api(`/api/hub/posts/${id}`, {method: "DELETE"}); toast("Cancelado"); postsView() } catch (e) { toast(e.message) } }
+async function cancelPost(id) { if (!confirm("Cancelar este agendamento? (no YouTube/Facebook o vídeo agendado é apagado)")) return; try { await api(`/api/hub/posts/${id}`, {method: "DELETE"}); toast("Cancelado"); postsView() } catch (e) { toast(e.message) } }
 async function removePost(id) { if (!confirm("Tirar da lista? (o post continua nas redes)")) return; await api(`/api/hub/posts/${id}`, {method: "DELETE"}); postsView() }
 async function retry(id) { try { await postJSON(`/api/hub/posts/${id}/retry`); toast("Reenviando…"); postsView() } catch (e) { toast(e.message) } }
 async function refresh(id) { try { await postJSON(`/api/hub/posts/${id}/refresh`); toast("Atualizado"); postsView() } catch (e) { toast(e.message) } }
 
 /* ---------------- métricas ---------------- */
-let mprof = null;
 async function metricsView() {
   if (view !== "hub/metricas") return;
   if (selecting() && $("#mx")) { timerH = setTimeout(metricsView, 5000); return }
-  mprof = mprof && profile(mprof) ? mprof : (S.default_profile || PROFILES[0]?.username);
-  const p = profile(mprof), plats = connected(p).map(([k]) => k);
-  const scroll = main().scrollTop;
-  main().innerHTML = `<div class="wrap"><div class="hubh"><div><h1>Métricas</h1><div class="meta"><span class="live">ao vivo</span><span class="sep">·</span>dados das redes, atualizados a cada 5 min</div></div>
-    <label class="field" style="min-width:220px">Perfil<select onchange="Hub.mp(this.value)">${PROFILES.map(x => `<option value="${esc(x.username)}" ${x.username === mprof ? "selected" : ""}>${esc(x.display_name || x.username)}</option>`).join("")}</select></label></div>
-    <div id="mx"><div class="empty"><span class="spin"></span></div></div></div>`;
+  const accs = accounts(), scroll = main().scrollTop;
+  main().innerHTML = `<div class="wrap"><div class="hubh"><div><h1>Métricas</h1><div class="meta"><span class="live">ao vivo</span><span class="sep">·</span>números das contas, atualizados a cada 5 min</div></div></div>
+    <div class="prof" id="mx">${accs.map(a => `<div class="cardx" id="m_${a.id}"><div style="display:flex;align-items:center;gap:10px;font-weight:800;margin-bottom:12px">${plIcon(a.platform, 20)}${esc(a.name || PL[a.platform].n)}<span class="hint" style="font-weight:500">${PL[a.platform].n}</span></div><div class="hint"><span class="spin"></span></div></div>`).join("")
+      || `<div class="cardx hint">Nenhuma conta conectada. <a href="#hub/contas" style="color:var(--acc)">Conectar</a></div>`}</div>
+    <h3 style="margin:28px 0 12px">Seus cortes mais vistos</h3><div class="plist2" id="top"></div></div>`;
   main().scrollTop = scroll;
-  let data = {}, posts = [];
-  try { [data, posts] = await Promise.all([plats.length ? api(`/api/hub/analytics/${encodeURIComponent(mprof)}?platforms=${plats.join(",")}`) : {}, api("/api/hub/posts")]) }
-  catch (e) { $("#mx").innerHTML = `<div class="errbox">${esc(e.message)}</div>` }
-  if (view !== "hub/metricas") return;
-  const fields = [["followers", "Seguidores"], ["views", "Visualizações"], ["reach", "Alcance"], ["impressions", "Impressões"], ["likes", "Curtidas"], ["comments", "Comentários"], ["shares", "Compart."], ["profileViews", "Visitas ao perfil"]];
-  const cards = plats.map(k => {
-    const d = data[k] || {}; const shown = fields.filter(([f]) => d[f] != null);
-    return `<div class="cardx"><div style="display:flex;align-items:center;gap:10px;font-weight:800;margin-bottom:12px">${plIcon(k, 20)}${PL[k]?.n || k}</div>
-      ${shown.length ? `<div class="kpis">${shown.map(([f, n]) => `<div class="kpi"><div class="l">${n}</div><div class="v">${num(d[f])}</div></div>`).join("")}</div>`
-        : `<div class="hint">${d.error || d.message ? esc(d.error || d.message) : "Essa rede não devolveu métricas de conta."}</div>`}</div>`;
-  }).join("");
-  const mine = posts.filter(x => x.profile === mprof && Object.values(x.results || {}).some(r => r.metrics))
-    .map(x => ({x, v: Object.values(x.results).reduce((a, r) => a + ((r.metrics || {}).views || 0), 0)})).sort((a, b) => b.v - a.v).slice(0, 10);
-  $("#mx").innerHTML = `${plats.length ? `<div class="prof">${cards}</div>` : `<div class="cardx hint">Esse perfil não tem redes conectadas. <a href="#hub/contas" style="color:var(--acc)">Conectar</a></div>`}
-    <h3 style="margin:28px 0 12px">Seus cortes mais vistos</h3>
-    <div class="plist2">${mine.map(({x}) => postRow(x)).join("") || `<div class="hint">As métricas dos posts aparecem aqui alguns minutos depois de publicar.</div>`}</div>`;
-  timerH = setTimeout(metricsView, 60000);
+  const names = {followers: "Seguidores", views: "Visualizações", likes: "Curtidas", videos: "Vídeos"};
+  accs.forEach(async a => {
+    let m; try { m = await api(`/api/hub/accounts/${a.id}/metrics`) } catch (e) { m = {error: e.message} }
+    const el = $("#m_" + a.id); if (!el) return;
+    const shown = Object.entries(names).filter(([k]) => m[k] != null);
+    el.lastElementChild.outerHTML = m.error ? `<div class="hint" style="color:var(--bad)">${esc(m.error)}</div>`
+      : `<div class="kpis">${shown.map(([k, n]) => `<div class="kpi"><div class="l">${n}</div><div class="v">${num(m[k])}</div></div>`).join("")}</div>`;
+  });
+  const posts = await api("/api/hub/posts");
+  const top = posts.map(p => ({p, v: p.targets.reduce((a, t) => a + ((t.metrics || {}).views || 0), 0)})).filter(x => x.v).sort((a, b) => b.v - a.v).slice(0, 10);
+  if ($("#top")) $("#top").innerHTML = top.map(x => postRow(x.p)).join("") || `<div class="hint">As métricas dos posts aparecem aqui alguns minutos depois de publicar.</div>`;
+  timerH = setTimeout(metricsView, 300000);
 }
 
 /* ---------------- canais ---------------- */
@@ -432,10 +462,12 @@ async function chCheck(id) { await patchJSON(`/api/channels/${id}`, {check_now: 
 async function chDel(id) { if (!confirm("Parar de acompanhar este canal? (os projetos criados continuam)")) return; await api(`/api/channels/${id}`, {method: "DELETE"}); channelsView() }
 async function chLatest(id) { try { const p = await postJSON(`/api/channels/${id}/latest`); toast("Projeto criado"); go(p.id) } catch (e) { toast(e.message) } }
 
-window.Hub = {route, leave, saveKey, accounts: accountsView, connect: connectProfile, newProfile, createProfile, setDefault, saveTz, disconnect,
+window.Hub = {route, leave, saveApp, rmApp, rmAcc, saveTz, accounts: () => accountsView(),
+  copy: t => { navigator.clipboard.writeText(t); toast("Copiado") },
   pick: i => pickVideo(C.vids[i]), videoFile, coverFile, grabCover, changeVideo: () => { C.video = null; C.file = null; renderComposer() },
-  setProf: u => { C.profile = u; C.platforms = []; renderComposer() }, togglePl: k => { C.platforms = C.platforms.includes(k) ? C.platforms.filter(x => x !== k) : [...C.platforms, k]; renderComposer() },
+  toggleAcc: id => { C.sel = C.sel.includes(id) ? C.sel.filter(x => x !== id) : [...C.sel, id]; renderComposer() },
+  tt: (id, k, v) => { C.tt[id] = Object.assign(C.tt[id] || {}, {[k]: v}); renderComposer() },
   rmTag: i => { C.tags.splice(i, 1); renderComposer() }, setWhen: w => { C.when = w; renderComposer() }, quick, publish,
   tab: t => { ptab = t; clearTimeout(timerH); postsView() }, editPost, saveEdit, cancelPost, removePost, retry, refresh,
-  mp: u => { mprof = u; clearTimeout(timerH); metricsView() }, addCh, chToggle, chCheck, chDel, chLatest};
+  addCh, chToggle, chCheck, chDel, chLatest};
 })();
