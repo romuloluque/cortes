@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import traceback
 import zipfile
 from pathlib import Path
@@ -19,27 +20,43 @@ from . import config, ingest, pipeline
 from .captions import STYLES, CaptionRenderer, composite
 
 app = FastAPI()
+# duas filas: uma para baixar/transcrever/IA, outra para renders (2 ao mesmo tempo; prévias passam na frente)
 jobs: "queue.Queue[tuple]" = queue.Queue()
-current = {"job": None}
+rjobs: "queue.PriorityQueue[tuple]" = queue.PriorityQueue()
+RENDER_WORKERS = 2
+_seq = [0]
+
+
+def queue_render(pid, cid, preview=False):
+    _seq[0] += 1
+    rjobs.put((0 if preview else 1, _seq[0], pid, cid, preview))
 
 
 def worker():
     while True:
         job = jobs.get()
-        current["job"] = job
         try:
             if job[0] == "process":
                 pipeline.process(job[1])
                 p = pipeline.load(job[1])
                 if p["status"] == "pronto" and p["opts"].get("auto_render", True):
                     _queue_renders(job[1], [c["id"] for c in p["clips"]])
-            elif job[0] == "render":
-                pipeline.render_clip(job[1], job[2])
         except Exception:
             traceback.print_exc()
         finally:
-            current["job"] = None
             jobs.task_done()
+
+
+def render_worker():
+    while True:
+        _, _, pid, cid, preview = rjobs.get()
+        try:
+            if (config.DATA / pid / "project.json").exists():
+                pipeline.render_clip(pid, cid, preview=preview)
+        except Exception:
+            traceback.print_exc()
+        finally:
+            rjobs.task_done()
 
 
 def _resume():
@@ -50,21 +67,25 @@ def _resume():
             jobs.put(("process", p["id"]))
         for c in p.get("clips", []):
             if c.get("status") in ("na fila", "analisando", "renderizando"):
-                jobs.put(("render", p["id"], c["id"]))
+                queue_render(p["id"], c["id"])
 
 
-def _queue_renders(pid, ids):
+def _queue_renders(pid, ids, preview=False):
     with pipeline.LOCK:
         p = pipeline.load(pid)
         for c in p["clips"]:
             if c["id"] in ids:
-                c["status"], c["stale"], c["error"], c["progress"] = "na fila", False, None, 0
+                c["status"], c["error"], c["progress"] = "na fila", None, 0
+                if not preview:
+                    c["stale"] = False
         pipeline.save(p)
     for cid in ids:
-        jobs.put(("render", pid, cid))
+        queue_render(pid, cid, preview)
 
 
 threading.Thread(target=worker, daemon=True).start()
+for _ in range(RENDER_WORKERS):
+    threading.Thread(target=render_worker, daemon=True).start()
 _resume()
 
 
@@ -84,6 +105,11 @@ def _clip(p, cid):
 @app.get("/")
 def index():
     return FileResponse(config.WEB / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/hub.js")
+def hub_js():
+    return FileResponse(config.WEB / "hub.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/styles")
@@ -127,7 +153,8 @@ def projects():
 async def new_project(url: str = Form(""), file: UploadFile | None = File(None), count: int = Form(10),
                       min_s: int = Form(25), max_s: int = Form(75), instructions: str = Form(""),
                       style: str = Form("classico"), cut_from: str = Form(""), cut_to: str = Form(""),
-                      auto_render: bool = Form(True)):
+                      auto_render: bool = Form(True), hook_on: bool = Form(True),
+                      cut_pauses: bool = Form(True), sfx: bool = Form(True)):
     try:
         a, b = ingest.parse_time(cut_from), ingest.parse_time(cut_to)
     except ValueError as e:
@@ -137,7 +164,8 @@ async def new_project(url: str = Form(""), file: UploadFile | None = File(None),
     if min_s >= max_s:
         raise HTTPException(400, "a duração mínima precisa ser menor que a máxima")
     opts = {"count": count, "min_s": min_s, "max_s": max_s, "instructions": instructions, "style": style,
-            "cut_from": a, "cut_to": b, "auto_render": auto_render}
+            "cut_from": a, "cut_to": b, "auto_render": auto_render,
+            "hook_on": hook_on, "cut_pauses": cut_pauses, "sfx": sfx}
     if file and file.filename:
         p = pipeline.create(file.filename, opts)
         dst = pipeline.pdir(p["id"]) / ("upload" + Path(file.filename).suffix.lower())
@@ -159,7 +187,7 @@ async def new_project(url: str = Form(""), file: UploadFile | None = File(None),
 @app.get("/api/projects/{pid}")
 def project(pid: str):
     p = _get(pid)
-    p["queue"] = jobs.qsize()
+    p["queue"] = jobs.qsize() + rjobs.qsize()
     return p
 
 
@@ -206,9 +234,9 @@ def edit_clip(pid: str, cid: str, body: dict):
         s, e = new.get("start", c["start"]), new.get("end", c["end"])
         if e - s < 3:
             raise HTTPException(400, "o corte precisa ter pelo menos 3 segundos")
-        before = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual", "zoom")})
+        before = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual", "zoom", "hook_on", "cut_pauses", "sfx")})
         c.update(new)
-        for k in ("style", "layout", "show_title", "title", "caption", "zoom"):
+        for k in ("style", "layout", "show_title", "title", "caption", "zoom", "hook_on", "cut_pauses", "sfx"):
             if k in body:
                 c[k] = body[k]
         if body.get("layout") and body["layout"] != "game" and "manual" not in body:
@@ -230,7 +258,7 @@ def edit_clip(pid: str, cid: str, body: dict):
                     t["stale"] = True
         if "word_edits" in body:            # {índice_global: "texto"}
             c.setdefault("fixes", {}).update({str(k): v for k, v in body["word_edits"].items()})
-        after = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual", "zoom")})
+        after = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual", "zoom", "hook_on", "cut_pauses", "sfx")})
         if c.get("file") and before != after and set(body) - {"caption"}:
             c["stale"] = True               # mudou algo que aparece no vídeo
         pipeline.save(p)
@@ -241,6 +269,14 @@ def edit_clip(pid: str, cid: str, body: dict):
 def render_one(pid: str, cid: str):
     _clip(_get(pid), cid)
     _queue_renders(pid, [cid])
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/clips/{cid}/preview")
+def preview_one(pid: str, cid: str):
+    """Prévia rápida (540p, 15 fps): passa na frente da fila."""
+    _clip(_get(pid), cid)
+    _queue_renders(pid, [cid], preview=True)
     return {"ok": True}
 
 
@@ -333,6 +369,249 @@ def open_folder(pid: str):
     d = config.DATA / pid / "renders"
     d.mkdir(exist_ok=True)
     subprocess.run(["open", str(d)])
+    return {"ok": True}
+
+
+# ======================= HUB (redes sociais, via Upload-Post) =======================
+from . import channels, hub  # noqa: E402
+
+hub.start_monitor()
+channels.start(lambda pid: jobs.put(("process", pid)))
+
+
+def _hub(fn, *a, **kw):
+    try:
+        return fn(*a, **kw)
+    except hub.HubError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/hub/settings")
+def hub_settings():
+    st = hub.settings()
+    k = st.get("api_key") or ""
+    return {"connected": bool(k), "key_hint": (k[:4] + "…" + k[-4:]) if len(k) > 10 else "",
+            "timezone": st.get("timezone", "America/Sao_Paulo"), "default_profile": st.get("default_profile")}
+
+
+@app.post("/api/hub/settings")
+def hub_save_settings(body: dict):
+    st = hub.settings()
+    if "api_key" in body:
+        k = (body["api_key"] or "").strip()
+        if k:
+            profs = _hub(hub.call, "GET", "/api/uploadposts/users", api_key=k)   # valida antes de salvar
+            st["api_key"] = k
+            if not st.get("default_profile") and profs.get("profiles"):
+                st["default_profile"] = profs["profiles"][0]["username"]
+        else:
+            st.pop("api_key", None)
+    for f in ("timezone", "default_profile"):
+        if f in body:
+            st[f] = body[f]
+    hub.save_settings(st)
+    hub.clear_cache()
+    return hub_settings()
+
+
+@app.get("/api/hub/profiles")
+def hub_profiles(force: bool = False):
+    return _hub(hub.profiles, force)
+
+
+@app.post("/api/hub/profiles")
+def hub_new_profile(body: dict):
+    u = (body.get("username") or "").strip()
+    if not re.fullmatch(r"[\w@-]{2,60}", u):
+        raise HTTPException(400, "nome do perfil: só letras, números, _, @ e -")
+    return _hub(hub.create_profile, u, body.get("display_name", ""))
+
+
+@app.post("/api/hub/profiles/{username}/connect")
+def hub_connect(username: str, body: dict | None = None):
+    return {"url": _hub(hub.connect_url, username, (body or {}).get("platforms"))}
+
+
+@app.get("/api/hub/analytics/{username}")
+def hub_analytics(username: str, platforms: str = ""):
+    return _hub(hub.account_analytics, username, [p for p in platforms.split(",") if p])
+
+
+@app.get("/api/hub/videos")
+def hub_videos():
+    """Cortes renderizados de todos os projetos, para escolher o que postar."""
+    out = []
+    for pj in config.DATA.glob("*/project.json"):
+        p = json.loads(pj.read_text())
+        for c in p.get("clips", []):
+            if c.get("file") and (pj.parent / "renders" / c["file"]).exists():
+                out.append({"project": p["id"], "project_title": p["title"], "clip": c["id"], "title": c["title"],
+                            "caption": c.get("caption", ""), "hook": c.get("hook", ""), "score": c.get("score"),
+                            "duration": c.get("out_duration") or (c["end"] - c["start"]),
+                            "url": f"/media/{p['id']}/renders/{c['file']}", "rendered_at": c.get("rendered_at", 0),
+                            "thumb": f"/api/projects/{p['id']}/clips/{c['id']}/thumb.jpg?v={c['file']}"})
+    return sorted(out, key=lambda v: -v["rendered_at"])
+
+
+@app.get("/api/hub/posts")
+def hub_posts():
+    return hub.load_posts()
+
+
+@app.post("/api/hub/posts")
+async def hub_new_post(data: str = Form(...), video: UploadFile | None = File(None), cover: UploadFile | None = File(None)):
+    d = json.loads(data)
+    if not d.get("profile"):
+        raise HTTPException(400, "escolha o perfil")
+    if not d.get("platforms"):
+        raise HTTPException(400, "escolha pelo menos uma rede")
+    if d.get("scheduled"):
+        try:
+            if hub.to_utc(d["scheduled"], d.get("timezone")) < time.time() + 60:
+                raise HTTPException(400, "o horário agendado precisa ser no futuro")
+        except ValueError:
+            raise HTTPException(400, "data/hora inválida")
+    hub.DIR.mkdir(parents=True, exist_ok=True)
+    hub.COVERS.mkdir(parents=True, exist_ok=True)
+    src = d.get("source") or {}
+    if video and video.filename:                     # vídeo enviado do computador
+        up = hub.DIR / "uploads"; up.mkdir(exist_ok=True)
+        dst = up / f"{int(time.time())}-{re.sub(r'[^\w.-]', '_', video.filename)}"
+        with dst.open("wb") as f:
+            shutil.copyfileobj(video.file, f, 1024 * 1024)
+        d["video"] = str(dst)
+    elif src.get("project") and src.get("clip"):     # corte do app
+        p = _get(src["project"])
+        c = _clip(p, src["clip"])
+        if not c.get("file"):
+            raise HTTPException(400, "esse corte ainda não foi renderizado")
+        d["video"] = str(config.DATA / p["id"] / "renders" / c["file"])
+        d["source"] = {"project": p["id"], "clip": c["id"], "hook": c.get("hook"), "score": c.get("score"),
+                       "title": c.get("title")}
+        d["thumb"] = f"/api/projects/{p['id']}/clips/{c['id']}/thumb.jpg?v={c['file']}"
+    else:
+        raise HTTPException(400, "escolha um vídeo")
+    if cover and cover.filename:
+        cf = hub.COVERS / f"{int(time.time() * 1000)}.jpg"
+        cf.write_bytes(await cover.read())
+        d["cover_file"] = str(cf)
+        if not d.get("thumb"):
+            d["thumb"] = "/api/hub/cover/" + cf.name
+    post = hub.new_post(d)
+    threading.Thread(target=hub.submit, args=(post["id"],), daemon=True).start()
+    return post
+
+
+@app.get("/api/hub/cover/{name}")
+def hub_cover(name: str):
+    f = hub.COVERS / Path(name).name
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f)
+
+
+@app.post("/api/hub/posts/{post_id}/retry")
+def hub_retry(post_id: str):
+    p = hub.get_post(post_id)
+    if not p or p["status"] not in ("falhou",):
+        raise HTTPException(400, "só dá para reenviar posts que falharam")
+    threading.Thread(target=hub.submit, args=(post_id,), daemon=True).start()
+    return {"ok": True}
+
+
+@app.post("/api/hub/posts/{post_id}/refresh")
+def hub_refresh(post_id: str):
+    p = hub.get_post(post_id)
+    if not p:
+        raise HTTPException(404)
+    _hub(hub.refresh_status, p)
+    p = hub.get_post(post_id)
+    if p["status"] in ("publicado", "parcial"):
+        _hub(hub.refresh_metrics, p)
+    return hub.get_post(post_id)
+
+
+@app.patch("/api/hub/posts/{post_id}")
+def hub_edit(post_id: str, body: dict):
+    _hub(hub.edit_scheduled, post_id, body)
+    return hub.get_post(post_id)
+
+
+@app.delete("/api/hub/posts/{post_id}")
+def hub_cancel(post_id: str):
+    p = hub.get_post(post_id)
+    if not p:
+        raise HTTPException(404)
+    if p["status"] == "agendado":
+        _hub(hub.cancel, post_id)
+    else:                                            # só tira da lista local
+        with hub.LOCK:
+            hub.save_posts([x for x in hub.load_posts() if x["id"] != post_id])
+    return {"ok": True}
+
+
+# ======================= CANAIS =======================
+
+@app.get("/api/channels")
+def list_channels():
+    return channels.load()
+
+
+@app.post("/api/channels")
+def add_channel(body: dict):
+    url = (body.get("url") or "").strip()
+    if not re.match(r"https?://", url):
+        raise HTTPException(400, "cole o link do canal")
+    opts = {k: body[k] for k in ("count", "min_s", "max_s", "style", "instructions", "hook_on", "cut_pauses", "sfx",
+                                 "auto_render", "max_hours") if k in body}
+    opts.setdefault("auto_render", True)
+    try:
+        return channels.add(url, opts, body.get("name", ""))
+    except Exception as e:
+        raise HTTPException(400, f"não consegui ler esse canal: {e}")
+
+
+@app.patch("/api/channels/{chid}")
+def edit_channel(chid: str, body: dict):
+    with channels.LOCK:
+        chs = channels.load()
+        for ch in chs:
+            if ch["id"] == chid:
+                for k in ("enabled", "name"):
+                    if k in body:
+                        ch[k] = body[k]
+                if "opts" in body:
+                    ch["opts"].update(body["opts"])
+                if body.get("check_now"):
+                    ch["last_check"] = 0
+        channels.save(chs)
+    return next((c for c in chs if c["id"] == chid), None)
+
+
+@app.post("/api/channels/{chid}/latest")
+def channel_cut_latest(chid: str):
+    """Corta agora o vídeo mais recente do canal (mesmo já visto)."""
+    ch = next((c for c in channels.load() if c["id"] == chid), None)
+    if not ch:
+        raise HTTPException(404)
+    vids = [v for v in channels.latest(ch["url"], 3) if v["live_status"] not in ("is_live", "is_upcoming")]
+    if not vids:
+        raise HTTPException(400, "nenhum vídeo pronto nesse canal")
+    v = vids[0]
+    o = dict(ch["opts"])
+    if o.get("max_hours") and v.get("duration") and v["duration"] > o["max_hours"] * 3600:
+        o["cut_to"] = o["max_hours"] * 3600
+    p = pipeline.create(v["url"], o)
+    p["title"], p["channel"] = v["title"], ch["id"]
+    pipeline.save(p)
+    jobs.put(("process", p["id"]))
+    return p
+
+
+@app.delete("/api/channels/{chid}")
+def delete_channel(chid: str):
+    with channels.LOCK:
+        channels.save([c for c in channels.load() if c["id"] != chid])
     return {"ok": True}
 
 

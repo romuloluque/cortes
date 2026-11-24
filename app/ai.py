@@ -60,9 +60,11 @@ TRANSCRIÇÃO:
 {transcript}"""
 
 
-def select_clips(segments, duration, n=10, min_s=25, max_s=75, instructions="", kind="podcast/conversa"):
+def select_clips(segments, duration, n=10, min_s=25, max_s=75, instructions="", kind="podcast/conversa", history=""):
     lines = "\n".join(f"[{s['s']:.1f}] {s['text']}" for s in segments)
     extra = f"\nPedido específico do usuário (prioridade máxima): {instructions}\n" if instructions.strip() else ""
+    if history:
+        extra += "\n" + history + "\n"
     prompt = SELECT_PROMPT.format(kind=kind, dur=fmt_t(duration), n=n, min_s=min_s, max_s=max_s,
                                   extra=extra, transcript=lines)
     clips = parse_json(ask_claude(prompt, config.CLAUDE_SELECT_MODEL))
@@ -96,8 +98,10 @@ PALAVRÕES: mantenha exatamente como foram ditos, sem censurar, sem asteriscos e
 
 Além disso, marque os MOMENTOS FORTES de cada corte, onde vai entrar um zoom rápido na imagem: a palavra exata da punchline, da revelação, do dado chocante, da piada ou da reação forte (grito, xingamento de surpresa, "não acredito"). Seja seletivo: no máximo 1 a cada 8 segundos de fala, e só onde realmente tem impacto.
 
+E escolha o GANCHO de cada corte: a frase mais forte, curiosa ou chocante do MEIO ou do FIM do corte (nunca a primeira frase), entre 1 e 4 segundos falados, que vai ser mostrada antes do começo para prender quem está rolando o feed. Deve fazer sentido sozinha e deixar vontade de ver o resto. Dê o índice da primeira e da última palavra. Se nenhuma frase servir, use null.
+
 Cada corte vem como lista "índice:palavra". Responda com JSON:
-{{"<id do corte>": {{"fix": [[índice, "palavra corrigida"], ...], "zoom": [índice, ...]}}}}
+{{"<id do corte>": {{"fix": [[índice, "palavra corrigida"], ...], "zoom": [índice, ...], "hook": [índice_inicial, índice_final] ou null}}}}
 Em "fix" inclua só as palavras que mudaram (lista vazia se nada mudou).
 
 Contexto do vídeo: {title}
@@ -106,14 +110,17 @@ Contexto do vídeo: {title}
 
 
 def fix_captions(clips_words: dict, title=""):
-    """clips_words: {clip_id: [palavra, ...]} → ({clip_id: {índice: nova}}, {clip_id: [índices de zoom]})"""
+    """clips_words: {clip_id: [palavra, ...]} → (correções, índices de zoom, gancho (início, fim)) por corte"""
     blocks = "\n\n".join(f"### {cid}\n" + " ".join(f"{i}:{w}" for i, w in enumerate(ws))
                          for cid, ws in clips_words.items())
     res = parse_json(ask_claude(FIX_PROMPT.format(title=title, blocks=blocks), config.CLAUDE_FIX_MODEL))
-    fixes, zooms = {}, {}
+    fixes, zooms, hooks = {}, {}, {}
     for cid, v in res.items():
         if isinstance(v, list):                      # formato antigo: só correções
             v = {"fix": v, "zoom": []}
         fixes[cid] = {int(i): str(w) for i, w in v.get("fix", []) if str(w).strip()}
         zooms[cid] = [int(i) for i in v.get("zoom", []) if str(i).lstrip("-").isdigit()]
-    return fixes, zooms
+        h = v.get("hook")
+        if isinstance(h, list) and len(h) == 2 and all(str(x).isdigit() for x in h):
+            hooks[cid] = (int(h[0]), int(h[1]))
+    return fixes, zooms, hooks

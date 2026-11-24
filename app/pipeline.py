@@ -7,7 +7,7 @@ import uuid
 import numpy as np
 from pathlib import Path
 
-from . import ai, config, ingest, reframe, render, zoom
+from . import ai, config, edit, ingest, reframe, render, zoom
 
 
 LOCK = threading.RLock()          # protege project.json (servidor e worker gravam nele)
@@ -45,6 +45,14 @@ def step(p, name, progress=None):
     if progress is not None:
         p["progress"] = progress
     save(p)
+
+
+def _history():
+    try:
+        from . import hub
+        return hub.performance_examples()
+    except Exception:
+        return ""
 
 
 def throttle(p, name, x):
@@ -94,7 +102,7 @@ def process(pid):
         o = p["opts"]
         clips = ai.select_clips(segments, p["meta"]["duration"], n=int(o.get("count", 10)),
                                 min_s=int(o.get("min_s", 25)), max_s=int(o.get("max_s", 75)),
-                                instructions=o.get("instructions", ""))
+                                instructions=o.get("instructions", ""), history=_history())
         out = []
         for n, c in enumerate(clips):
             s, e = ai.snap_clip(c, words, p["meta"]["duration"])
@@ -105,17 +113,21 @@ def process(pid):
                         "score": int(c.get("score", 0)), "title": c.get("title", ""),
                         "hook": c.get("hook", ""), "why": c.get("why", ""), "caption": c.get("caption", ""),
                         "style": o.get("style", "classico"), "layout": "auto", "show_title": False, "zoom": True,
+                        "hook_on": o.get("hook_on", True), "cut_pauses": o.get("cut_pauses", True), "sfx": o.get("sfx", True),
                         "fixes": {}, "status": "sugerido", "file": None})
 
         step(p, "revisando as legendas", 0.9)
         try:
             cw = {c["id"]: [w["w"] for w in clip_words(words, c["start"], c["end"])] for c in out}
             idx = {c["id"]: [w["i"] for w in clip_words(words, c["start"], c["end"])] for c in out}
-            fixes, zw = ai.fix_captions(cw, p["title"])
+            fixes, zw, hooks = ai.fix_captions(cw, p["title"])
             for c in out:
                 n = len(idx[c["id"]])
                 c["fixes"] = {str(idx[c["id"]][i]): w for i, w in fixes.get(c["id"], {}).items() if 0 <= i < n}
                 c["zoom_words"] = [idx[c["id"]][i] for i in zw.get(c["id"], []) if 0 <= i < n]
+                h = hooks.get(c["id"])
+                if h and 0 <= h[0] <= h[1] < n:
+                    c["hook_words"] = [idx[c["id"]][h[0]], idx[c["id"]][h[1]]]
         except Exception as ex:          # revisão é um bônus; não derruba o projeto
             print("revisão de legendas falhou:", ex)
 
@@ -128,13 +140,65 @@ def process(pid):
         raise
 
 
-def render_clip(pid, cid, on_progress=None):
+_PLOCKS: dict = {}
+
+
+def plock(pid):
+    """Trava por projeto para arquivos compartilhados (stills, facecam) quando há renders em paralelo."""
+    with LOCK:
+        return _PLOCKS.setdefault(pid, threading.Lock())
+
+
+def framing_shots(pid, c, meta, setc):
+    """Analisa rostos/facecam e devolve os shots. Guarda em cache (prévia e render final usam o mesmo)."""
+    d = pdir(pid)
+    key = json.dumps([c["start"], c["end"], c.get("layout", "auto"), c.get("manual")])
+    cache = d / "plans" / f"{c['id']}.json"
+    if cache.exists():
+        saved = json.loads(cache.read_text())
+        if saved.get("key") == key:
+            return saved["shots"]
+    if c.get("manual"):
+        m = c["manual"]
+        shots = [reframe.manual_game_shot(m["cam"], m["screen"], c["end"] - c["start"], meta["width"], meta["height"])]
+    else:
+        analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
+        stills = d / "stills.npy"
+        fc = d / "facecam.json"
+        with plock(pid):
+            if not stills.exists():
+                np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
+                                                               meta["width"], meta["height"])))
+            if not fc.exists():                      # uma vez por projeto
+                setc(status="analisando", progress=0.5)
+                face = reframe.find_facecam(d / "source.mp4", meta["duration"], meta["width"], meta["height"])
+                box = reframe.facecam_box(list(np.load(stills)), face, meta["width"], meta["height"]) if face else None
+                fc.write_text(json.dumps({"face": face, "box": box}))
+        analysis["gray"] = analysis["gray"] + list(np.load(stills))
+        facecam = json.loads(fc.read_text())
+        if facecam.get("face"):
+            # a facecam pode mudar de lugar durante a live: refina perto deste corte
+            a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
+            face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
+                                        meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
+            local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
+            box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
+            facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
+                                                                   meta["width"], meta["height"])}
+        shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
+    cache.parent.mkdir(exist_ok=True)
+    cache.write_text(json.dumps({"key": key, "shots": shots}))
+    return shots
+
+
+def render_clip(pid, cid, on_progress=None, preview=False):
     p = load(pid)
     d = pdir(pid)
     c = next(x for x in p["clips"] if x["id"] == cid)
     meta = p["meta"]
     words = json.loads((d / "words.json").read_text())
     (d / "renders").mkdir(exist_ok=True)
+    prev_status = "renderizado" if c.get("file") else "sugerido"
 
     def setc(**kw):
         with LOCK:
@@ -145,60 +209,51 @@ def render_clip(pid, cid, on_progress=None):
             save(q)
 
     try:
-        setc(status="analisando", progress=0)
-        if c.get("manual"):
-            m = c["manual"]
-            shots = [reframe.manual_game_shot(m["cam"], m["screen"], c["end"] - c["start"],
-                                              meta["width"], meta["height"])]
-        else:
-            analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
-            stills = d / "stills.npy"
-            if not stills.exists():
-                np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
-                                                               meta["width"], meta["height"])))
-            analysis["gray"] = analysis["gray"] + list(np.load(stills))
-            fc = d / "facecam.json"
-            if not fc.exists():                      # uma vez por projeto: a facecam não muda de lugar
-                setc(status="analisando", progress=0.5)
-                face = reframe.find_facecam(d / "source.mp4", meta["duration"], meta["width"], meta["height"])
-                box = reframe.facecam_box(list(np.load(stills)), face, meta["width"], meta["height"]) if face else None
-                fc.write_text(json.dumps({"face": face, "box": box}))
-            facecam = json.loads(fc.read_text())
-            if facecam.get("face"):
-                # a facecam pode mudar de lugar durante a live: refina perto deste corte
-                a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
-                face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
-                                            meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
-                local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
-                box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
-                facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
-                                                                       meta["width"], meta["height"])}
-            shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
+        setc(status="analisando", progress=0, error=None)
+        shots = framing_shots(pid, c, meta, setc)
         game = next((x for x in shots if x["mode"] == "game"), None)
         setc(status="renderizando", progress=0, modes=sorted({x["mode"] for x in shots}),
              framing={"cam": game["cam"], "screen": game["screen"]} if game else None)
-        out = d / "renders" / f"{cid}-{int(time.time())}.mp4"
+        dur = c["end"] - c["start"]
         cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
         zooms = []
         if c.get("zoom", True):
             peaks = zoom.audio_peaks(d / "audio.wav", c["start"], c["end"], cwords) if (d / "audio.wav").exists() else []
-            zooms = zoom.plan(c["end"] - c["start"], cwords, c.get("zoom_words", []), peaks)
-        setc(zooms=[round(c["start"] + z, 2) for z in zooms])
+            zooms = zoom.plan(dur, cwords, c.get("zoom_words", []), peaks)
+        # gancho: a frase mais forte repetida no começo (se não for já o começo)
+        hook = None
+        if c.get("hook_on", True) and c.get("hook_words"):
+            i0, i1 = c["hook_words"]
+            hw = [w for w in cwords if i0 <= w["i"] <= i1]
+            if hw and hw[0]["s"] > 3.0 and 0.8 <= hw[-1]["e"] - hw[0]["s"] <= 5.0:
+                hook = (hw[0]["s"], hw[-1]["e"])
+        # pausas: em gameplay a ação do jogo também é conteúdo, então só corta silêncios longos
+        gap = 1.2 if game else 0.45
+        segs = edit.build(cwords, dur, cut_pauses=c.get("cut_pauses", True), gap=gap, hook=hook)
         last = [0.0]
 
         def prog(x):
-            if x - last[0] > 0.05:
+            if x - last[0] > 0.05 or x >= 1:
                 last[0] = x
                 setc(progress=round(x, 2))
                 if on_progress:
                     on_progress(x)
 
-        render.render(d / "source.mp4", meta["width"], meta["height"], c["start"], c["end"], shots, cwords,
-                      out, style=c.get("style", "classico"),
-                      title=c["title"] if c.get("show_title") else None, progress=prog, zooms=zooms)
-        old = c.get("file")
-        setc(status="renderizado", progress=1, file=out.name, rendered_at=time.time(),
-             rendered_range=[c["start"], c["end"]])
+        out = d / "renders" / (f"{cid}-prev-{int(time.time())}.mp4" if preview else f"{cid}-{int(time.time())}.mp4")
+        out_dur = render.render(d / "source.mp4", meta["width"], meta["height"], c["start"], c["end"], shots, cwords,
+                                out, style=c.get("style", "classico"),
+                                title=c["title"] if c.get("show_title") else None, progress=prog, zooms=zooms,
+                                segments=segs, sfx_on=c.get("sfx", True), preview=preview)
+        info = {"zooms": [round(c["start"] + z, 2) for z in zooms], "hook_range": hook and [c["start"] + hook[0], c["start"] + hook[1]],
+                "out_duration": round(out_dur, 1), "segments": [[round(a, 2), round(b, 2), k] for a, b, k in segs]}
+        if preview:
+            old = load(pid)
+            old = next(x for x in old["clips"] if x["id"] == cid).get("preview_file")
+            setc(status=prev_status, progress=1, preview_file=out.name, preview_at=time.time(), preview_info=info)
+        else:
+            old = c.get("file")
+            setc(status="renderizado", progress=1, file=out.name, rendered_at=time.time(),
+                 rendered_range=[c["start"], c["end"]], stale=False, preview_file=None, **info)
         if old and (d / "renders" / old).exists():
             (d / "renders" / old).unlink()
     except Exception as ex:

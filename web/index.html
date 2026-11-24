@@ -48,6 +48,13 @@ aside{background:var(--side);border-right:1px solid var(--line);display:flex;fle
 .newbtn{margin:0 14px 12px}
 .newbtn .btn{width:100%;justify-content:center;padding:10px}
 .plist{flex:1;overflow:auto;padding:4px 10px 16px}
+.nav{padding:0 10px 6px;display:flex;flex-direction:column;gap:1px;border-bottom:1px solid var(--line);margin-bottom:6px;padding-bottom:10px}
+.nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;color:var(--mute);text-decoration:none;font-weight:600;font-size:13.5px}
+.nav a:hover{background:var(--s1);color:var(--text)}
+.nav a.on{background:var(--s2);color:var(--text)}
+.nav svg{width:17px;height:17px;flex:none}
+.nav .badge{margin-left:auto;font-size:11px;background:var(--s3);color:var(--text);border-radius:99px;padding:1px 7px;font-weight:700}
+.nav .badge:empty{display:none}
 .plabel{font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--mute2);padding:10px 8px 6px}
 .pit{display:flex;gap:10px;padding:8px;border-radius:12px;cursor:pointer;align-items:center;transition:background .12s}
 .pit:hover{background:var(--s1)}
@@ -270,6 +277,13 @@ main{overflow:auto;min-height:0;position:relative}
   <aside>
     <div class="brand"><i><svg viewBox="0 0 12 12"><path d="M2 1l9 5-9 5z" fill="#111"/></svg></i>cortes</div>
     <div class="newbtn"><button class="btn pri" onclick="go(null)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Novo projeto</button></div>
+    <nav class="nav" id="nav">
+      <a href="#hub" data-n="hub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H5.2L4 17.2z"/><path d="M8 9h8M8 12h5"/></svg>Posts e agenda<span class="badge" id="nb-posts"></span></a>
+      <a href="#hub/novo" data-n="hub/novo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>Publicar</a>
+      <a href="#hub/metricas" data-n="hub/metricas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Métricas</a>
+      <a href="#hub/contas" data-n="hub/contas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-4 3.6-6 6.5-6s5.7 2 6.5 6M16 4.5a3.5 3.5 0 010 7M18 14c2 .8 3.2 2.8 3.5 6"/></svg>Contas</a>
+      <a href="#canais" data-n="canais"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Canais<span class="badge" id="nb-ch"></span></a>
+    </nav>
     <div class="plist" id="plist"></div>
   </aside>
   <main id="main"></main>
@@ -333,7 +347,7 @@ const STEPS = [["baixando o vídeo","Baixando o vídeo"],["transcrevendo o áudi
 const BUSY = ["na fila","analisando","renderizando"];
 
 let STYLES = [], cur = null, proj = null, timer = null, prevState = {};
-let opts = Object.assign({count:10, min_s:25, max_s:75, style:"classico", auto_render:true, instructions:"", cut_from:"", cut_to:""}, store.get("opts", {}));
+let opts = Object.assign({count:10, min_s:25, max_s:75, style:"classico", auto_render:true, instructions:"", cut_from:"", cut_to:"", hook_on:true, cut_pauses:true, sfx:true}, store.get("opts", {}));
 
 /* ---------- lista lateral ---------- */
 const stepLabel = s => (STEPS.find(x => x[0] === s) || [s, s])[1];
@@ -351,7 +365,9 @@ async function loadList() {
   }).join("") || `<div class="hint" style="padding:12px 8px">Seus projetos aparecem aqui.</div>`;
 }
 
+function setNav(h) { $$("#nav a").forEach(a => a.classList.toggle("on", (h || "").split("?")[0] === a.dataset.n)) }
 function go(id, push=true) {
+  Hub.leave(); setNav("");
   cur = id; clearTimeout(timer); closeEditor(true); gallerySig = "";
   if (push) history.pushState(null, "", id ? "#"+id : "#");
   $("#main").scrollTop = 0;
@@ -360,7 +376,11 @@ function go(id, push=true) {
 }
 window.onpopstate = () => route();
 function route() {
-  const [pid, cid] = location.hash.slice(1).split("/");
+  const h = location.hash.slice(1);
+  setNav(h);
+  if (h === "hub" || h.startsWith("hub/") || h === "canais") { cur = null; clearTimeout(timer); closeEditor(true); loadList(); return Hub.route(h) }
+  Hub.leave();
+  const [pid, cid] = h.split("/");
   if (pid !== cur || !cid) go(pid || null, false);
   if (cid) { const tryOpen = () => proj && proj.id === pid ? (proj.status === "pronto" && clipById(cid) && openEditor(cid)) : setTimeout(tryOpen, 100); tryOpen() }
 }
@@ -391,6 +411,10 @@ function renderHome() {
         <label class="field">Duração mín. (s)<input type="number" id="o_min" min="5" value="${opts.min_s}"></label>
         <label class="field">Duração máx. (s)<input type="number" id="o_max" min="10" value="${opts.max_s}"></label>
         <div class="field" style="justify-content:flex-end;padding-bottom:9px"><label class="switch"><input type="checkbox" id="o_auto" ${opts.auto_render?"checked":""}><i></i>Renderizar sozinho</label></div>
+        <div class="field full" style="flex-direction:row;flex-wrap:wrap;gap:22px">
+          <label class="switch"><input type="checkbox" id="o_hook" ${opts.hook_on?"checked":""}><i></i>Gancho no início</label>
+          <label class="switch"><input type="checkbox" id="o_pause" ${opts.cut_pauses?"checked":""}><i></i>Cortar pausas</label>
+          <label class="switch"><input type="checkbox" id="o_sfx" ${opts.sfx?"checked":""}><i></i>Efeitos sonoros</label></div>
         <label class="field wide">Trecho: começar em <input type="text" id="o_from" placeholder="0:00  (ex: 1:00:00)" value="${esc(opts.cut_from||"")}"></label>
         <label class="field wide">terminar em <input type="text" id="o_to" placeholder="até o fim  (ex: 1:30:00)" value="${esc(opts.cut_to||"")}"></label>
         <div class="field full">Estilo da legenda<div class="styles">${STYLES.map(s => `<div class="sty ${s===opts.style?"on":""}" data-s="${s}" onclick="pickStyle('${s}')">${s==="nenhuma" ? `<div class="none">sem legenda</div>` : `<img src="/api/style-preview/${s}.png" alt="">`}<span>${STYLE_NAMES[s]||s}</span></div>`).join("")}</div></div>
@@ -407,6 +431,9 @@ function renderHome() {
   for (const [id, k, num] of [["o_count","count",1],["o_min","min_s",1],["o_max","max_s",1],["o_from","cut_from"],["o_to","cut_to"],["o_instr","instructions"]])
     $("#"+id).oninput = e => { opts[k] = num ? +e.target.value : e.target.value.trim(); saveOpts() };
   $("#o_auto").onchange = e => { opts.auto_render = e.target.checked; saveOpts() };
+  $("#o_hook").onchange = e => { opts.hook_on = e.target.checked; saveOpts() };
+  $("#o_pause").onchange = e => { opts.cut_pauses = e.target.checked; saveOpts() };
+  $("#o_sfx").onchange = e => { opts.sfx = e.target.checked; saveOpts() };
 }
 function saveOpts() { store.set("opts", opts); const s = $("#optsum"); if (s) s.innerHTML = optSummary() }
 function togglePanel() { $("#panel").classList.toggle("on") }
@@ -421,7 +448,7 @@ async function create(fileOverride) {
   const fd = new FormData();
   if (f) fd.append("file", f); else fd.append("url", url);
   for (const k of ["count","min_s","max_s","style","instructions","cut_from","cut_to"]) fd.append(k, opts[k] ?? "");
-  fd.append("auto_render", opts.auto_render ? "true" : "false");
+  for (const k of ["auto_render","hook_on","cut_pauses","sfx"]) fd.append(k, opts[k] ? "true" : "false");
   const b = $("#go"); if (b) { b.disabled = true; b.innerHTML = `<span class="spin"></span>${f ? "Enviando…" : "Criando…"}` }
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
   try { const p = await api("/api/projects", {method:"POST", body: fd}); go(p.id) }
@@ -444,7 +471,9 @@ addEventListener("paste", e => { if (cur || document.activeElement?.matches("inp
 /* ---------- projeto ---------- */
 async function loadProject() {
   const id = cur;
+  const waiting = new Set((proj?.clips || []).filter(c => c.waitPreview).map(c => c.id));
   try { proj = await api("/api/projects/"+id) } catch (e) { $("#main").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return }
+  proj.clips.forEach(c => { if (waiting.has(c.id)) c.waitPreview = true });   // edSync limpa quando a prévia sai
   if (id !== cur) return;
   notifyChanges();
   if (proj.status === "pronto") renderGallery(); else renderProcessing();
@@ -545,7 +574,7 @@ function card(c) {
   const ov = busy ? `<div class="ov" id="ov-${c.id}"><div class="ring" style="--p:${Math.round((c.progress||0)*100)}"><span>${c.status==="renderizando" ? Math.round((c.progress||0)*100)+"%" : '<span class="spin" style="width:14px;height:14px"></span>'}</span></div><span class="ovt">${c.status==="na fila" ? "na fila" : c.status==="analisando" ? "enquadrando" : "renderizando"}</span></div>` : "";
   return `<div class="card" data-id="${c.id}" onclick="openEditor('${c.id}')">
     <div class="vb" style="background-image:url('${thumbUrl(c)}')">
-      <span class="sc ${scClass(c.score)}">${c.score}</span>${tag}<span class="du">${dur(c.end-c.start)}</span>${ov}
+      <span class="sc ${scClass(c.score)}">${c.score}</span>${tag}<span class="du">${dur(c.out_duration && c.file && !c.stale ? c.out_duration : c.end-c.start)}</span>${ov}
       ${c.file && !busy ? `<video muted loop playsinline preload="none" data-src="/media/${proj.id}/renders/${c.file}"></video>` : ""}
     </div>
     <div class="ct">${esc(c.title)}</div><div class="ch">“${esc(c.hook)}”</div></div>`;
@@ -639,7 +668,7 @@ function buildEditor() {
       <button class="btn icon ghost" onclick="showKeys()" title="Atalhos">${I.kb}</button></div>
     <div class="edb">
       <div class="stage">
-        <div class="stagetop"><div class="seg"><button id="mv" onclick="setMode('v')">Vertical</button><button id="mo" onclick="setMode('o')">Original</button></div></div>
+        <div class="stagetop"><div class="seg"><button id="mv" onclick="setMode('v')">Vertical</button><button id="mp" onclick="setMode('p')">Prévia</button><button id="mo" onclick="setMode('o')">Original</button></div></div>
         <div class="player" id="player"></div>
         <div class="trim"><div class="tl" id="tl"><div class="wv" id="wv"></div><div class="sel" id="tsel"></div><div id="tzm"></div><div class="hd" id="h0"></div><div class="hd" id="h1"></div><div class="ph" id="tph"></div></div>
           <div class="tlinfo"><span>início <b id="ts"></b></span>
@@ -657,13 +686,27 @@ function buildEditor() {
 function edNav(d) { const list = sorted(), i = list.findIndex(x => x.id === edClip); const n = list[i+d]; if (n) { $("#vid")?.pause(); openEditor(n.id) } }
 
 /* player */
-function setMode(m) { const c = clipById(edClip); if (m === "v" && !c.file) return toast("Renderize para ver a versão vertical"); edMode = m; setupPlayer() }
+function setMode(m) {
+  const c = clipById(edClip);
+  if (m === "v" && !c.file) return toast("Renderize para ver a versão vertical");
+  if (m === "p" && !c.preview_file) return makePreview();
+  edMode = m; setupPlayer();
+}
+async function makePreview() {
+  await postJSON(`/api/projects/${proj.id}/clips/${edClip}/preview`);
+  const c = clipById(edClip); c.status = "na fila"; c.waitPreview = true; edFooter(); toast("Gerando prévia rápida…");
+  clearTimeout(timer); timer = setTimeout(loadProject, 600);
+}
 function setupPlayer() {
   const c = clipById(edClip), pl = $("#player");
-  $("#mv").classList.toggle("on", edMode === "v"); $("#mo").classList.toggle("on", edMode === "o");
+  $("#mv").classList.toggle("on", edMode === "v"); $("#mo").classList.toggle("on", edMode === "o"); $("#mp").classList.toggle("on", edMode === "p");
   $("#mv").disabled = !c.file;
-  pl.className = "player " + edMode;
-  if (edMode === "v") {
+  $("#mp").textContent = c.preview_file ? "Prévia" : "Prévia rápida";
+  pl.className = "player " + (edMode === "o" ? "o" : "v");
+  if (edMode === "p") {
+    edRenderedRange = [c.start, c.end];
+    pl.innerHTML = `<video id="vid" src="/media/${proj.id}/renders/${c.preview_file}" controls playsinline preload="auto" autoplay></video><div class="note" style="background:#0b1a2aee;border-color:#60a5fa66;color:var(--blue)">Prévia em baixa qualidade · <button class="btn sm pri" onclick="renderCur()">Renderizar final</button></div>`;
+  } else if (edMode === "v") {
     edRenderedRange = c.rendered_range || [c.start, c.end];
     pl.innerHTML = `<video id="vid" src="/media/${proj.id}/renders/${c.file}" poster="${thumbUrl(c)}" controls playsinline preload="auto"></video>${c.stale ? `<div class="note">Você mudou o corte; isto ainda é a versão antiga <button class="btn sm pri" onclick="renderCur()">Renderizar</button></div>` : ""}`;
   } else {
@@ -676,14 +719,24 @@ function setupPlayer() {
   v.addEventListener("seeked", onTime);
 }
 const range = () => { const c = clipById(edClip); return edDraft || [c.start, c.end] };
-const absTime = () => { const v = $("#vid"); if (!v) return 0; return edMode === "v" ? edRenderedRange[0] + v.currentTime : v.currentTime };
+function outToSrc(t, segs) {        // tempo no vídeo final → tempo no original
+  let off = 0;
+  for (const [a, b] of segs || []) { const d = b - a; if (t < off + d) return a + (t - off); off += d }
+  return null;
+}
+const absTime = () => {
+  const v = $("#vid"); if (!v) return 0;
+  if (edMode === "o") return v.currentTime;
+  const c = clipById(edClip), segs = edMode === "p" ? c.preview_info?.segments : c.segments;
+  const r = outToSrc(v.currentTime, segs);
+  return (r == null ? v.currentTime : r) + edRenderedRange[0];
+};
 function seekAbs(t) {
   const v = $("#vid"); if (!v) return;
-  if (edMode === "v") {
-    const r = edRenderedRange;
-    if (t < r[0] - 0.05 || t > r[1]) { edMode = "o"; setupPlayer(); const nv = $("#vid"); nv.addEventListener("loadedmetadata", () => { nv.currentTime = t }, {once:true}); return }
-    v.currentTime = t - r[0];
-  } else v.currentTime = t;
+  if (edMode !== "o") {      // no vertical (com gancho/pausas) a busca é feita no original
+    edMode = "o"; setupPlayer(); const nv = $("#vid"); nv.addEventListener("loadedmetadata", () => { nv.currentTime = t }, {once:true}); return;
+  }
+  v.currentTime = t;
 }
 function onTime() {
   const t = absTime(), r = range(), v = $("#vid");
@@ -776,6 +829,14 @@ function renderTab() {
       <div class="sect"><h4>Estilo da legenda</h4><div class="styles">${STYLES.map(s => `<div class="sty ${s===c.style?"on":""}" onclick="setClip({style:'${s}'})">${s==="nenhuma" ? `<div class="none">sem legenda</div>` : `<img src="/api/style-preview/${s}.png" alt="">`}<span>${STYLE_NAMES[s]||s}</span></div>`).join("")}</div></div>
       <div class="sect"><h4>Enquadramento</h4><div class="lays">${LAYOUTS.map(([k,n,svg]) => `<div class="lay ${k===c.layout?"on":""}" onclick="setClip({layout:'${k}'})">${svg}${n}</div>`).join("")}</div>
         <div class="hint" style="margin-top:8px">${{auto:"Detecta sozinho: segue quem fala, divide a tela com duas pessoas, ou facecam em cima e jogo embaixo.",single:"Recorte vertical seguindo quem está falando.",split:"Duas pessoas: uma em cima, outra embaixo.",game:"Facecam em cima e a tela ou jogo embaixo.",fit:"Vídeo inteiro no meio, com fundo desfocado."}[c.layout]}${c.modes ? `<br>Último render usou: ${c.modes.map(m => modeNames[m]||m).join(", ")}.` : ""}</div></div>
+      <div class="sect"><h4>Edição</h4>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <label class="switch"><input type="checkbox" ${c.hook_on !== false ? "checked" : ""} onchange="setClip({hook_on:this.checked})"><i></i>Gancho no início</label>
+          <div class="hint" style="margin:-6px 0 0 46px">${c.hook_words ? `Abre com “${esc(hookText(c))}” e depois começa o corte.` : "A IA não achou uma frase boa para gancho neste corte."}</div>
+          <label class="switch"><input type="checkbox" ${c.cut_pauses !== false ? "checked" : ""} onchange="setClip({cut_pauses:this.checked})"><i></i>Cortar pausas e silêncios</label>
+          <label class="switch"><input type="checkbox" ${c.sfx !== false ? "checked" : ""} onchange="setClip({sfx:this.checked})"><i></i>Efeitos sonoros (whoosh no zoom e no gancho)</label>
+        </div>
+        ${c.out_duration ? `<div class="hint" style="margin-top:10px">Último render: ${dur(c.end - c.start)} do original → <b style="color:var(--text)">${dur(c.out_duration)}</b> no vídeo final.</div>` : ""}</div>
       <div class="sect"><h4>Zoom nos momentos fortes</h4><label class="switch"><input type="checkbox" ${c.zoom !== false ? "checked" : ""} onchange="setClip({zoom:this.checked})"><i></i>Aproximar nas punchlines, reações e picos de voz</label>
         <div class="hint" style="margin-top:6px">${c.zoom === false ? "Desligado neste corte." : c.zooms && c.zooms.length ? `${c.zooms.length} zoom${c.zooms.length>1?"s":""} no último render, marcados com ● na linha do tempo.` : "Os momentos são escolhidos ao renderizar."}${c.layout === "game" || (c.modes||[]).includes("game") ? " No layout de gameplay, só a facecam aproxima." : ""}</div></div>
       <div class="sect"><h4>Ajuste manual</h4>
@@ -787,6 +848,7 @@ function renderTab() {
       <div class="sect"><h4>Título</h4><input type="text" id="pt" value="${esc(c.title)}" style="width:100%" maxlength="90"></div>
       <div class="sect"><h4>Texto do post</h4><textarea id="pc" rows="5">${esc(c.caption||"")}</textarea>
         <div style="display:flex;gap:8px;margin-top:8px"><button class="btn sm" onclick="copyText($('#pt').value + '\\n\\n' + $('#pc').value)">${I.copy}Copiar título + texto</button><button class="btn sm ghost" onclick="copyText($('#pc').value)">Copiar só o texto</button></div></div>
+      <div class="sect"><h4>Publicar</h4>${c.file ? `<button class="btn pri" onclick="location.hash='hub/novo?v=${proj.id}:${c.id}'">${I.spark}Publicar ou agendar este corte</button><div class="hint" style="margin-top:6px">Abre o Hub com o vídeo, o título e o texto já preenchidos.</div>` : `<div class="hint">Renderize o corte para poder publicar.</div>`}</div>
       <div class="sect"><h4>Por que a IA escolheu</h4><div class="info"><b>Nota ${c.score}</b> · ${esc(c.why)}<br><br>Gancho: “${esc(c.hook)}”</div></div>`;
     $("#pt").onchange = e => setClip({title: e.target.value.trim()}, true);
     $("#pc").onchange = e => setClip({caption: e.target.value}, true);
@@ -800,6 +862,10 @@ async function setClip(body, quiet) {
     edFooter();
     if (c.stale && edMode === "v" && !$(".player .note")) setupPlayer();
   } catch (e) { toast(e.message) }
+}
+function hookText(c) {
+  const [a, b] = c.hook_words || []; const ws = edWords.filter(w => w.i >= a && w.i <= b).map(w => w.w);
+  return ws.length ? ws.join(" ") : "…";
 }
 function copyText(t) { navigator.clipboard.writeText(t.trim()); toast("Copiado") }
 
@@ -938,7 +1004,7 @@ function edFooter() {
     : c.status === "erro" ? `<span style="color:var(--bad)">erro: ${esc((c.error||"").slice(0,120))}</span>`
     : c.stale ? `<span style="color:var(--warn)">● alterações não renderizadas</span>`
     : c.file ? `<span style="color:var(--good)">● pronto</span>` : "ainda não renderizado";
-  $("#edbtns").innerHTML = `${c.file ? `<a class="btn" href="/media/${proj.id}/renders/${c.file}" download="${esc(c.title.replace(/[\\/:*?"<>|]/g,""))}.mp4">${I.dl}Baixar</a>` : ""}
+  $("#edbtns").innerHTML = `${!busy ? `<button class="btn ghost" onclick="makePreview()" title="540p, 15 fps, sai em segundos">Prévia rápida</button>` : ""}${c.file ? `<a class="btn" href="/media/${proj.id}/renders/${c.file}" download="${esc(c.title.replace(/[\\/:*?"<>|]/g,""))}.mp4">${I.dl}Baixar</a>` : ""}
     <button class="btn ${!c.file || c.stale ? "pri" : ""}" onclick="renderCur()" ${busy?"disabled":""}>${I.film}${c.file ? "Renderizar de novo" : "Renderizar"}</button>`;
 }
 async function renderCur() {
@@ -950,6 +1016,7 @@ async function renderCur() {
 function edSync() {
   const c = clipById(edClip); if (!c) return closeEditor();
   edFooter(); drawZooms();
+  if (c.waitPreview && c.preview_file && !BUSY.includes(c.status)) { c.waitPreview = false; edMode = "p"; setupPlayer(); toast("Prévia pronta") }
   if (c.file && lastFile[c.id] !== c.file && !BUSY.includes(c.status)) { lastFile[c.id] = c.file; const v = $("#vid"); if (!v || v.paused) { edMode = "v"; setupPlayer() } toast("Render pronto ✓") }
 }
 
@@ -965,16 +1032,19 @@ addEventListener("keydown", e => {
   else if (k === "o") markAt("end");
   else if (k === "j") edNav(-1);
   else if (k === "k") edNav(1);
-  else if (k === "v") setMode(edMode === "v" ? "o" : "v");
+  else if (k === "v") setMode(edMode === "o" ? (clipById(edClip).file ? "v" : "p") : "o");
+  else if (k === "p") makePreview();
   else if (k === "r") { const c = clipById(edClip); if (!BUSY.includes(c.status)) renderCur() }
 });
 
 /* início */
 (async () => {
   STYLES = await api("/api/styles");
+  while (!window.Hub) await new Promise(r => setTimeout(r, 20));
   route();
   setInterval(() => { if (!document.hidden) loadList() }, 5000);
 })();
 </script>
+<script src="/hub.js"></script>
 </body>
 </html>
