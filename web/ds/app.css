@@ -431,27 +431,3 @@ a.plst:hover { background: var(--surface-3) }
   .toolbar .hint { display: none }
 }
 
-/* ---------- página Design System (#design-system) ---------- */
-.dsx .mono { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-muted) }
-.dsx-t { width: 100%; border-collapse: collapse; font-size: var(--fs-md) }
-.dsx-t th { text-align: left; font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--text-muted); padding: 12px 16px; border-bottom: 1px solid var(--border) }
-.dsx-t td { padding: 10px 16px; border-bottom: 1px solid var(--border); vertical-align: middle }
-.dsx-t tr:last-child td { border-bottom: 0 }
-.dsx-states td { padding: 10px 8px }
-.dsx-sw { display: inline-block; width: 18px; height: 18px; border-radius: var(--r-xs); border: 1px solid var(--border-strong); vertical-align: middle; margin-right: 8px }
-.dsx-sample { display: inline-block; padding: 4px 10px; border-radius: var(--r-xs); border: 1px solid var(--border); font-weight: var(--fw-bold) }
-.dsx-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px }
-.dsx-type { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border) }
-.dsx-type:last-child { border-bottom: 0 }
-.dsx-sp { display: grid; grid-template-columns: 64px 1fr 44px; align-items: center; gap: 10px; padding: 3px 0 }
-.dsx-sp i { display: block; height: 10px; background: var(--accent); border-radius: 2px }
-.dsx-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px }
-.dsx-rad, .dsx-sh { width: 64px; height: 52px; display: grid; place-items: end center; padding-bottom: 6px; background: var(--surface-2); border: 1px solid var(--border-strong) }
-.dsx-sh { background: var(--surface-1); border-radius: var(--r-md) }
-.btn.is-hover { background: var(--surface-3); border-color: var(--border-strong) }
-.btn.pri.is-hover { background: var(--accent-hover); border-color: var(--accent-hover) }
-.btn.ghost.is-hover { background: var(--surface-2); color: var(--text) }
-.btn.danger.is-hover { background: var(--danger-soft); border-color: var(--danger-border) }
-.btn.is-focus, .dsx input.is-focus { outline-offset: 2px }
-@media (max-width: 900px) { .dsx-2 { grid-template-columns: 1fr } }
-.dsx .kpis { align-content: start }

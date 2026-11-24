@@ -122,10 +122,9 @@ def hub_js():
 @app.get("/ds/{name}")
 def ds_css(name: str):
     f = config.WEB / "ds" / Path(name).name
-    types = {".css": "text/css", ".js": "text/javascript"}
-    if f.suffix not in types or not f.exists():
+    if f.suffix != ".css" or not f.exists():
         raise HTTPException(404)
-    return FileResponse(f, media_type=types[f.suffix], headers={"Cache-Control": "no-store"})
+    return FileResponse(f, media_type="text/css", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/styles")
