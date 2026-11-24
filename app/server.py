@@ -107,6 +107,11 @@ def index():
     return FileResponse(config.WEB / "index.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/convert.js")
+def convert_js():
+    return FileResponse(config.WEB / "convert.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/hub.js")
 def hub_js():
     return FileResponse(config.WEB / "hub.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
@@ -613,6 +618,105 @@ def delete_channel(chid: str):
     with channels.LOCK:
         channels.save([c for c in channels.load() if c["id"] != chid])
     return {"ok": True}
+
+
+# ======================= CONVERSOR =======================
+from . import convert  # noqa: E402
+
+convert.start()
+
+
+@app.get("/api/convert")
+def convert_list():
+    return convert.load()
+
+
+@app.post("/api/convert")
+async def convert_new(options: str = Form(...), url: str = Form(""), clips: str = Form(""),
+                      files: list[UploadFile] | None = File(None)):
+    """Cria uma conversão por arquivo/link/corte. options = {"mode": "video"|"audio", ...}."""
+    o = json.loads(options)
+    mode = o.pop("mode", "video")
+    if mode not in ("video", "audio"):
+        raise HTTPException(400, "modo inválido")
+    fmts = convert.AUDIO_FORMATS if mode == "audio" else convert.VIDEO_FORMATS
+    if o.get("format") not in fmts:
+        raise HTTPException(400, "formato inválido")
+    if o.get("target_mb") not in (None, ""):
+        try:
+            o["target_mb"] = float(o["target_mb"])
+            assert 1 <= o["target_mb"] <= 20000
+        except Exception:
+            raise HTTPException(400, "tamanho-alvo inválido")
+    else:
+        o["target_mb"] = None
+    created = []
+    for f in files or []:
+        if not f.filename:
+            continue
+        j = convert.create({"type": "file", "name": Path(f.filename).stem}, mode, o)
+        dst = convert.DIR / j["id"] / ("input" + Path(f.filename).suffix.lower())
+        with dst.open("wb") as out:
+            shutil.copyfileobj(f.file, out, 1024 * 1024)
+        convert.update(j["id"], source={"type": "file", "name": Path(f.filename).stem, "path": str(dst)},
+                       name=Path(f.filename).stem)
+        created.append(j["id"])
+    for line in [u.strip() for u in url.splitlines() if u.strip()]:
+        if not re.match(r"https?://", line):
+            raise HTTPException(400, f"link inválido: {line[:60]}")
+        j = convert.create({"type": "url", "url": line}, mode, o)
+        created.append(j["id"])
+    for ref in [r for r in clips.split(",") if r]:
+        if ref.count(":") != 1:
+            raise HTTPException(400, "corte inválido")
+        pid, cid = ref.split(":")
+        p = _get(pid)
+        c = _clip(p, cid)
+        if not c.get("file"):
+            continue
+        j = convert.create({"type": "clip", "name": c["title"], "path": str(config.DATA / pid / "renders" / c["file"])}, mode, o)
+        convert.update(j["id"], name=c["title"])
+        created.append(j["id"])
+    if not created:
+        raise HTTPException(400, "escolha um arquivo, cole um link ou selecione um corte")
+    for jid in created:
+        convert.enqueue(jid)
+    return {"created": created}
+
+
+@app.post("/api/convert/{jid}/retry")
+def convert_retry(jid: str):
+    j = convert.get(jid)
+    if not j or j["status"] != "erro":
+        raise HTTPException(400, "só dá para tentar de novo o que deu erro")
+    convert.update(jid, status="na fila", progress=0, error=None)
+    convert.enqueue(jid)
+    return {"ok": True}
+
+
+@app.delete("/api/convert/{jid}")
+def convert_delete(jid: str):
+    if not re.fullmatch(r"cv_[0-9a-f]+", jid):
+        raise HTTPException(404)
+    with convert.LOCK:
+        convert.save([j for j in convert.load() if j["id"] != jid])
+    shutil.rmtree(convert.DIR / jid, ignore_errors=True)
+    return {"ok": True}
+
+
+@app.post("/api/convert/open")
+def convert_open():
+    convert.DIR.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["open", str(convert.DIR)])
+    return {"ok": True}
+
+
+@app.get("/convert-files/{jid}/{name}")
+def convert_file(jid: str, name: str, dl: int = 0):
+    f = convert.DIR / Path(jid).name / Path(name).name
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, filename=f.name if dl else None)
 
 
 app.mount("/media", StaticFiles(directory=config.DATA), name="media")

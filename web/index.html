@@ -86,7 +86,7 @@ main{overflow:auto;min-height:0;position:relative}
 .filebtn svg{width:20px;height:20px}
 .filebtn.has{border-style:solid;border-color:var(--acc);color:var(--text)}
 .optsum{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:22px}
-.chip{display:inline-flex;align-items:center;gap:6px;background:var(--s1);border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:13px;color:var(--mute);cursor:pointer;transition:all .15s}
+.chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;background:var(--s1);border:1px solid var(--line);border-radius:99px;padding:6px 12px;font-size:13px;color:var(--mute);cursor:pointer;transition:all .15s}
 .chip:hover{border-color:var(--line2);color:var(--text)}
 .chip b{color:var(--text);font-weight:600}
 .chip svg{width:14px;height:14px}
@@ -282,6 +282,7 @@ main{overflow:auto;min-height:0;position:relative}
       <a href="#hub/novo" data-n="hub/novo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>Publicar</a>
       <a href="#hub/metricas" data-n="hub/metricas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Métricas</a>
       <a href="#hub/contas" data-n="hub/contas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-4 3.6-6 6.5-6s5.7 2 6.5 6M16 4.5a3.5 3.5 0 010 7M18 14c2 .8 3.2 2.8 3.5 6"/></svg>Contas</a>
+      <a href="#conversor" data-n="conversor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>Conversor<span class="badge" id="nb-cv"></span></a>
       <a href="#canais" data-n="canais"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Canais<span class="badge" id="nb-ch"></span></a>
     </nav>
     <div class="plist" id="plist"></div>
@@ -378,6 +379,8 @@ window.onpopstate = () => route();
 function route() {
   const h = location.hash.slice(1);
   setNav(h);
+  if (h === "conversor") { cur = null; clearTimeout(timer); closeEditor(true); Hub.leave(); loadList(); return Conv.route() }
+  window.Conv && Conv.leave();
   if (h === "hub" || h.startsWith("hub/") || h === "canais") { cur = null; clearTimeout(timer); closeEditor(true); loadList(); return Hub.route(h) }
   Hub.leave();
   const [pid, cid] = h.split("/");
@@ -461,6 +464,7 @@ addEventListener("dragenter", e => { if (e.dataTransfer?.types.includes("Files")
 addEventListener("dragleave", () => { if (--dragN <= 0) { dragN = 0; $("#dz").classList.remove("on") } });
 addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", e => { e.preventDefault(); dragN = 0; $("#dz").classList.remove("on");
+  if (window.Conv && Conv.isActive()) { if (e.dataTransfer.files.length) Conv.add(e.dataTransfer.files); return }
   const f = e.dataTransfer.files[0]; if (!f) return;
   if (!f.type.startsWith("video/") && !/\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(f.name)) return toast("Isso não parece um vídeo");
   if (cur) go(null); setTimeout(() => create(f), 50) });
@@ -1040,11 +1044,12 @@ addEventListener("keydown", e => {
 /* início */
 (async () => {
   STYLES = await api("/api/styles");
-  while (!window.Hub) await new Promise(r => setTimeout(r, 20));
+  while (!window.Hub || !window.Conv) await new Promise(r => setTimeout(r, 20));
   route();
   setInterval(() => { if (!document.hidden) loadList() }, 5000);
 })();
 </script>
 <script src="/hub.js"></script>
+<script src="/convert.js"></script>
 </body>
 </html>
