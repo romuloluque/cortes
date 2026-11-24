@@ -206,9 +206,9 @@ def edit_clip(pid: str, cid: str, body: dict):
         s, e = new.get("start", c["start"]), new.get("end", c["end"])
         if e - s < 3:
             raise HTTPException(400, "o corte precisa ter pelo menos 3 segundos")
-        before = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual")})
+        before = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual", "zoom")})
         c.update(new)
-        for k in ("style", "layout", "show_title", "title", "caption"):
+        for k in ("style", "layout", "show_title", "title", "caption", "zoom"):
             if k in body:
                 c[k] = body[k]
         if body.get("layout") and body["layout"] != "game" and "manual" not in body:
@@ -230,7 +230,7 @@ def edit_clip(pid: str, cid: str, body: dict):
                     t["stale"] = True
         if "word_edits" in body:            # {índice_global: "texto"}
             c.setdefault("fixes", {}).update({str(k): v for k, v in body["word_edits"].items()})
-        after = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual")})
+        after = json.dumps({k: c.get(k) for k in ("start", "end", "style", "layout", "show_title", "title", "fixes", "manual", "zoom")})
         if c.get("file") and before != after and set(body) - {"caption"}:
             c["stale"] = True               # mudou algo que aparece no vídeo
         pipeline.save(p)

@@ -4,7 +4,7 @@ import subprocess
 import cv2
 import numpy as np
 
-from . import config
+from . import config, zoom
 from .captions import CaptionRenderer, composite
 
 W, H, FPS = config.OUT_W, config.OUT_H, config.OUT_FPS
@@ -59,8 +59,22 @@ def compose(frame, shot, t_in_shot):
     return out, min(H - 220, y0 + fh + 170)
 
 
+def _punch(out, z, mode, shot):
+    """Aplica o zoom: no rosto (quem fala), só na facecam (gameplay) ou no centro."""
+    if mode == "game":
+        ch = shot.get("cam_h", 640)
+        region, cy = out[:ch], 0.5
+    else:
+        region, cy = out, (0.40 if mode == "single" else 0.5)
+    h, w = region.shape[:2]
+    cw, chh = int(w / z), int(h / z)
+    x0 = (w - cw) // 2
+    y0 = int(np.clip(h * cy - chh / 2, 0, h - chh))
+    region[:] = cv2.resize(region[y0:y0 + chh, x0:x0 + cw], (w, h), interpolation=cv2.INTER_LINEAR)
+
+
 def render(src, src_w, src_h, start, end, shots, words, out_path, style="classico",
-           title=None, progress=None):
+           title=None, progress=None, zooms=()):
     dur = end - start
     total = int(dur * FPS)
     dec = subprocess.Popen([config.FFMPEG, "-v", "error", "-ss", f"{start:.3f}", "-i", str(src),
@@ -94,6 +108,10 @@ def render(src, src_w, src_h, start, end, shots, words, out_path, style="classic
         shot = shots[k] if shots else {"mode": "fit", "t0": 0}
         out, cap_y = compose(frame, shot, max(0.0, t - shot["t0"]))
         out = np.ascontiguousarray(out)
+        if zooms:
+            z = zoom.factor(t, zooms, 1.2 if shot["mode"] == "game" else 1.13)
+            if z > 1.001:
+                _punch(out, z, shot["mode"], shot)
         if title and t < 3.0:
             _title(out, title, t)
         if caps:

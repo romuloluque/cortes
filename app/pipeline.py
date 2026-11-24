@@ -7,7 +7,7 @@ import uuid
 import numpy as np
 from pathlib import Path
 
-from . import ai, config, ingest, reframe, render
+from . import ai, config, ingest, reframe, render, zoom
 
 
 LOCK = threading.RLock()          # protege project.json (servidor e worker gravam nele)
@@ -104,17 +104,18 @@ def process(pid):
                         "orig_start": round(s, 2), "orig_end": round(e, 2),
                         "score": int(c.get("score", 0)), "title": c.get("title", ""),
                         "hook": c.get("hook", ""), "why": c.get("why", ""), "caption": c.get("caption", ""),
-                        "style": o.get("style", "classico"), "layout": "auto", "show_title": False,
+                        "style": o.get("style", "classico"), "layout": "auto", "show_title": False, "zoom": True,
                         "fixes": {}, "status": "sugerido", "file": None})
 
         step(p, "revisando as legendas", 0.9)
         try:
             cw = {c["id"]: [w["w"] for w in clip_words(words, c["start"], c["end"])] for c in out}
             idx = {c["id"]: [w["i"] for w in clip_words(words, c["start"], c["end"])] for c in out}
-            fixes = ai.fix_captions(cw, p["title"])
+            fixes, zw = ai.fix_captions(cw, p["title"])
             for c in out:
-                c["fixes"] = {str(idx[c["id"]][i]): w for i, w in fixes.get(c["id"], {}).items()
-                              if i < len(idx[c["id"]])}
+                n = len(idx[c["id"]])
+                c["fixes"] = {str(idx[c["id"]][i]): w for i, w in fixes.get(c["id"], {}).items() if 0 <= i < n}
+                c["zoom_words"] = [idx[c["id"]][i] for i in zw.get(c["id"], []) if 0 <= i < n]
         except Exception as ex:          # revisão é um bônus; não derruba o projeto
             print("revisão de legendas falhou:", ex)
 
@@ -178,6 +179,11 @@ def render_clip(pid, cid, on_progress=None):
              framing={"cam": game["cam"], "screen": game["screen"]} if game else None)
         out = d / "renders" / f"{cid}-{int(time.time())}.mp4"
         cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
+        zooms = []
+        if c.get("zoom", True):
+            peaks = zoom.audio_peaks(d / "audio.wav", c["start"], c["end"], cwords) if (d / "audio.wav").exists() else []
+            zooms = zoom.plan(c["end"] - c["start"], cwords, c.get("zoom_words", []), peaks)
+        setc(zooms=[round(c["start"] + z, 2) for z in zooms])
         last = [0.0]
 
         def prog(x):
@@ -189,7 +195,7 @@ def render_clip(pid, cid, on_progress=None):
 
         render.render(d / "source.mp4", meta["width"], meta["height"], c["start"], c["end"], shots, cwords,
                       out, style=c.get("style", "classico"),
-                      title=c["title"] if c.get("show_title") else None, progress=prog)
+                      title=c["title"] if c.get("show_title") else None, progress=prog, zooms=zooms)
         old = c.get("file")
         setc(status="renderizado", progress=1, file=out.name, rendered_at=time.time(),
              rendered_range=[c["start"], c["end"]])

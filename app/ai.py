@@ -94,9 +94,11 @@ Corrija SOMENTE erros reais de transcrição: palavras trocadas por outras parec
 Não reescreva o jeito de falar, não troque gírias, não corrija concordância falada, não junte nem divida palavras.
 PALAVRÕES: mantenha exatamente como foram ditos, sem censurar, sem asteriscos e sem trocar por palavras mais leves. Se uma palavra veio censurada (ex.: "f***ing", "p*rra"), escreva a palavra completa.
 
+Além disso, marque os MOMENTOS FORTES de cada corte, onde vai entrar um zoom rápido na imagem: a palavra exata da punchline, da revelação, do dado chocante, da piada ou da reação forte (grito, xingamento de surpresa, "não acredito"). Seja seletivo: no máximo 1 a cada 8 segundos de fala, e só onde realmente tem impacto.
+
 Cada corte vem como lista "índice:palavra". Responda com JSON:
-{{"<id do corte>": [[índice, "palavra corrigida"], ...]}}
-Inclua só as palavras que mudaram. Se nada mudou num corte, devolva lista vazia.
+{{"<id do corte>": {{"fix": [[índice, "palavra corrigida"], ...], "zoom": [índice, ...]}}}}
+Em "fix" inclua só as palavras que mudaram (lista vazia se nada mudou).
 
 Contexto do vídeo: {title}
 
@@ -104,11 +106,14 @@ Contexto do vídeo: {title}
 
 
 def fix_captions(clips_words: dict, title=""):
-    """clips_words: {clip_id: [palavra, ...]} → {clip_id: {índice: nova}}"""
+    """clips_words: {clip_id: [palavra, ...]} → ({clip_id: {índice: nova}}, {clip_id: [índices de zoom]})"""
     blocks = "\n\n".join(f"### {cid}\n" + " ".join(f"{i}:{w}" for i, w in enumerate(ws))
                          for cid, ws in clips_words.items())
     res = parse_json(ask_claude(FIX_PROMPT.format(title=title, blocks=blocks), config.CLAUDE_FIX_MODEL))
-    out = {}
-    for cid, fixes in res.items():
-        out[cid] = {int(i): str(w) for i, w in fixes if str(w).strip()}
-    return out
+    fixes, zooms = {}, {}
+    for cid, v in res.items():
+        if isinstance(v, list):                      # formato antigo: só correções
+            v = {"fix": v, "zoom": []}
+        fixes[cid] = {int(i): str(w) for i, w in v.get("fix", []) if str(w).strip()}
+        zooms[cid] = [int(i) for i in v.get("zoom", []) if str(i).lstrip("-").isdigit()]
+    return fixes, zooms

@@ -202,6 +202,7 @@ main{overflow:auto;min-height:0;position:relative}
 .tl .sel{position:absolute;top:0;bottom:0;background:#ffd60a1f;border:2px solid var(--acc);border-radius:10px;pointer-events:none}
 .tl .hd{position:absolute;top:0;bottom:0;width:14px;cursor:ew-resize;display:grid;place-items:center;z-index:2}
 .tl .hd:before{content:"";width:4px;height:22px;border-radius:3px;background:var(--acc)}
+.tl .zm{position:absolute;top:3px;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:var(--acc);color:#111;font:800 9px/12px system-ui;text-align:center;z-index:2;pointer-events:none;box-shadow:0 0 0 2px #0008}
 .tl .ph{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;z-index:3;pointer-events:none;box-shadow:0 0 6px #000}
 .tlinfo{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12.5px;color:var(--mute);font-variant-numeric:tabular-nums;gap:8px;flex-wrap:wrap}
 .tlinfo b{color:var(--text)}
@@ -640,7 +641,7 @@ function buildEditor() {
       <div class="stage">
         <div class="stagetop"><div class="seg"><button id="mv" onclick="setMode('v')">Vertical</button><button id="mo" onclick="setMode('o')">Original</button></div></div>
         <div class="player" id="player"></div>
-        <div class="trim"><div class="tl" id="tl"><div class="wv" id="wv"></div><div class="sel" id="tsel"></div><div class="hd" id="h0"></div><div class="hd" id="h1"></div><div class="ph" id="tph"></div></div>
+        <div class="trim"><div class="tl" id="tl"><div class="wv" id="wv"></div><div class="sel" id="tsel"></div><div id="tzm"></div><div class="hd" id="h0"></div><div class="hd" id="h1"></div><div class="ph" id="tph"></div></div>
           <div class="tlinfo"><span>início <b id="ts"></b></span>
             <span style="display:flex;gap:6px"><button class="btn sm" onclick="markAt('start')">⇤ Início aqui <kbd>I</kbd></button><button class="btn sm" onclick="markAt('end')">Fim aqui <kbd>O</kbd> ⇥</button><button class="btn sm ghost" id="rst" onclick="resetRange()">Restaurar</button></span>
             <span>fim <b id="te"></b> · <b id="td"></b></span></div></div>
@@ -725,7 +726,14 @@ function drawSel() {
   $("#tsel").style.cssText = `left:${L}%;width:${R-L}%`;
   $("#h0").style.left = `calc(${L}% - 7px)`; $("#h1").style.left = `calc(${R}% - 7px)`;
   $("#ts").textContent = fmt(r[0]); $("#te").textContent = fmt(r[1]); $("#td").textContent = dur(r[1]-r[0]);
+  drawZooms();
   const c = clipById(edClip); $("#rst").style.visibility = (Math.abs(r[0] - c.orig_start) > .01 || Math.abs(r[1] - c.orig_end) > .01) ? "visible" : "hidden";
+}
+function drawZooms() {
+  const el = $("#tzm"); if (!el) return;
+  const c = clipById(edClip), W = tlWin[1] - tlWin[0];
+  el.innerHTML = c.zoom === false ? "" : (c.zooms || []).filter(z => z >= tlWin[0] && z <= tlWin[1])
+    .map(z => `<span class="zm" style="left:${(z - tlWin[0]) / W * 100}%" title="zoom">+</span>`).join("");
 }
 function drawPlayhead(t) { const ph = $("#tph"); if (ph) ph.style.left = ((t - tlWin[0]) / (tlWin[1] - tlWin[0]) * 100) + "%" }
 async function commitRange([s, e]) {
@@ -768,6 +776,8 @@ function renderTab() {
       <div class="sect"><h4>Estilo da legenda</h4><div class="styles">${STYLES.map(s => `<div class="sty ${s===c.style?"on":""}" onclick="setClip({style:'${s}'})">${s==="nenhuma" ? `<div class="none">sem legenda</div>` : `<img src="/api/style-preview/${s}.png" alt="">`}<span>${STYLE_NAMES[s]||s}</span></div>`).join("")}</div></div>
       <div class="sect"><h4>Enquadramento</h4><div class="lays">${LAYOUTS.map(([k,n,svg]) => `<div class="lay ${k===c.layout?"on":""}" onclick="setClip({layout:'${k}'})">${svg}${n}</div>`).join("")}</div>
         <div class="hint" style="margin-top:8px">${{auto:"Detecta sozinho: segue quem fala, divide a tela com duas pessoas, ou facecam em cima e jogo embaixo.",single:"Recorte vertical seguindo quem está falando.",split:"Duas pessoas: uma em cima, outra embaixo.",game:"Facecam em cima e a tela ou jogo embaixo.",fit:"Vídeo inteiro no meio, com fundo desfocado."}[c.layout]}${c.modes ? `<br>Último render usou: ${c.modes.map(m => modeNames[m]||m).join(", ")}.` : ""}</div></div>
+      <div class="sect"><h4>Zoom nos momentos fortes</h4><label class="switch"><input type="checkbox" ${c.zoom !== false ? "checked" : ""} onchange="setClip({zoom:this.checked})"><i></i>Aproximar nas punchlines, reações e picos de voz</label>
+        <div class="hint" style="margin-top:6px">${c.zoom === false ? "Desligado neste corte." : c.zooms && c.zooms.length ? `${c.zooms.length} zoom${c.zooms.length>1?"s":""} no último render, marcados com ● na linha do tempo.` : "Os momentos são escolhidos ao renderizar."}${c.layout === "game" || (c.modes||[]).includes("game") ? " No layout de gameplay, só a facecam aproxima." : ""}</div></div>
       <div class="sect"><h4>Ajuste manual</h4>
         ${c.manual ? `<div class="manual-on">✋ Enquadramento definido à mão<span style="flex:1"></span><button class="btn sm" onclick="openFraming()">Editar</button><button class="btn sm ghost" onclick="clearFraming()">Voltar ao automático</button></div>`
           : `<button class="btn" onclick="openFraming()">✥ Ajustar facecam e jogo à mão</button><div class="hint" style="margin-top:6px">Arraste e redimensione o recorte da facecam e da área do jogo sobre o vídeo.</div>`}</div>
@@ -939,7 +949,7 @@ async function renderCur() {
 }
 function edSync() {
   const c = clipById(edClip); if (!c) return closeEditor();
-  edFooter();
+  edFooter(); drawZooms();
   if (c.file && lastFile[c.id] !== c.file && !BUSY.includes(c.status)) { lastFile[c.id] = c.file; const v = $("#vid"); if (!v || v.paused) { edMode = "v"; setupPlayer() } toast("Render pronto ✓") }
 }
 
