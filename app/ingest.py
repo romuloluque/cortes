@@ -26,6 +26,16 @@ def probe(path: Path) -> dict:
             "fps": float(num) / float(den), "duration": float(d["format"]["duration"])}
 
 
+def video_info(url: str) -> dict:
+    """Título, canal e link do vídeo original (para dar crédito na descrição)."""
+    out = run([config.YTDLP, "--no-warnings", "--no-playlist", "--skip-download", "--print",
+               "%(title)s\t%(channel,uploader)s\t%(channel_url,uploader_url)s\t%(webpage_url)s", url])
+    line = (out.strip().splitlines() or [""])[-1].split("\t")
+    line += [""] * (4 - len(line))
+    clean = lambda v: "" if v in ("NA", "None") else v
+    return {"title": clean(line[0]) or url, "channel": clean(line[1]), "channel_url": clean(line[2]), "url": clean(line[3]) or url}
+
+
 def video_title(url: str) -> str:
     out = run([config.YTDLP, "--no-warnings", "--no-playlist", "--print", "%(title)s", "--skip-download", url])
     return out.strip().splitlines()[-1] if out.strip() else url

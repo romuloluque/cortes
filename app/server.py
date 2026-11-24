@@ -161,18 +161,22 @@ async def new_project(url: str = Form(""), file: UploadFile | None = File(None),
                       min_s: int = Form(25), max_s: int = Form(75), instructions: str = Form(""),
                       style: str = Form("classico"), cut_from: str = Form(""), cut_to: str = Form(""),
                       auto_render: bool = Form(True), hook_on: bool = Form(True),
-                      cut_pauses: bool = Form(True), sfx: bool = Form(True)):
+                      cut_pauses: bool = Form(True), sfx: bool = Form(True),
+                      rights: str = Form(""), rights_note: str = Form("")):
     try:
         a, b = ingest.parse_time(cut_from), ingest.parse_time(cut_to)
     except ValueError as e:
         raise HTTPException(400, str(e))
     if a is not None and b is not None and b - a < 10:
         raise HTTPException(400, "o trecho precisa ter pelo menos 10 segundos (o fim vem depois do início)")
-    if min_s >= max_s:
-        raise HTTPException(400, "a duração mínima precisa ser menor que a máxima")
+    if rights not in ("proprio", "autorizado"):
+        raise HTTPException(400, "diga de onde é o conteúdo: seu ou autorizado pelo criador (obrigatório para monetizar)")
+    min_s = max(min_s, config.MONET_MIN)               # padrão monetizável: nunca abaixo de 61 s
+    max_s = min(max(max_s, min_s + 15), config.MONET_HARD_MAX)
     opts = {"count": count, "min_s": min_s, "max_s": max_s, "instructions": instructions, "style": style,
             "cut_from": a, "cut_to": b, "auto_render": auto_render,
             "hook_on": hook_on, "cut_pauses": cut_pauses, "sfx": sfx}
+    origin = {"rights": rights, "note": rights_note.strip()[:300]}
     if file and file.filename:
         p = pipeline.create(file.filename, opts)
         dst = pipeline.pdir(p["id"]) / ("upload" + Path(file.filename).suffix.lower())
@@ -180,11 +184,14 @@ async def new_project(url: str = Form(""), file: UploadFile | None = File(None),
             shutil.copyfileobj(file.file, f, 1024 * 1024)
         p["source"] = str(dst)
         p["title"] = Path(file.filename).stem
+        p["origin"] = origin
         pipeline.save(p)
     elif url.strip():
         if not re.match(r"https?://", url.strip()):
             raise HTTPException(400, "isso não parece um link (precisa começar com http)")
         p = pipeline.create(url.strip(), opts)
+        p["origin"] = origin
+        pipeline.save(p)
     else:
         raise HTTPException(400, "mande um link ou um arquivo")
     jobs.put(("process", p["id"]))
@@ -196,6 +203,24 @@ def project(pid: str):
     p = _get(pid)
     p["queue"] = jobs.qsize() + rjobs.qsize()
     return p
+
+
+@app.patch("/api/projects/{pid}/origin")
+def edit_origin(pid: str, body: dict):
+    """Origem do conteúdo (direitos e crédito) — obrigatória para publicar."""
+    with pipeline.LOCK:
+        p = _get(pid)
+        o = p.get("origin") or {}
+        if "rights" in body:
+            if body["rights"] not in ("proprio", "autorizado"):
+                raise HTTPException(400, "escolha: conteúdo seu ou autorizado")
+            o["rights"] = body["rights"]
+        for k in ("channel", "channel_url", "url", "note"):
+            if k in body:
+                o[k] = str(body[k]).strip()[:300]
+        p["origin"] = o
+        pipeline.save(p)
+    return o
 
 
 @app.delete("/api/projects/{pid}")
@@ -281,6 +306,12 @@ def edit_clip(pid: str, cid: str, body: dict):
         c = _clip(p, cid)
         dur = p["meta"]["duration"]
         new = {k: round(min(max(0.0, float(body[k])), dur), 2) for k in ("start", "end") if k in body}
+        if body.get("extend_min"):                 # padrão monetizável: estende até a duração mínima
+            words = json.loads((config.DATA / pid / "words.json").read_text())
+            e2 = pipeline.extend_to_min(words, c["start"], c["end"], dur)
+            if e2 is None:
+                raise HTTPException(400, "não há fala suficiente depois deste corte para chegar a 61 s")
+            new["end"] = round(e2, 2)
         s, e = new.get("start", c["start"]), new.get("end", c["end"])
         if e - s < 3:
             raise HTTPException(400, "o corte precisa ter pelo menos 3 segundos")
@@ -413,6 +444,16 @@ def zip_all(pid: str):
                         filename=_safe_name(p["title"])[:50] + " - cortes.zip")
 
 
+@app.post("/api/projects/{pid}/compilation")
+def make_compilation(pid: str, body: dict | None = None):
+    """Compilado longo (horizontal, 8–12 min) com os melhores cortes: conta horas assistidas no YouTube."""
+    p = _get(pid)
+    if not [c for c in p["clips"] if c.get("file")]:
+        raise HTTPException(400, "renderize alguns cortes antes")
+    threading.Thread(target=pipeline.compile_long, args=(pid, (body or {}).get("ids")), daemon=True).start()
+    return {"ok": True}
+
+
 @app.post("/api/projects/{pid}/open")
 def open_folder(pid: str):
     _get(pid)
@@ -538,8 +579,10 @@ def hub_videos():
                             "caption": c.get("caption", ""), "hook": c.get("hook", ""), "score": c.get("score"),
                             "duration": c.get("out_duration") or (c["end"] - c["start"]),
                             "url": f"/media/{p['id']}/renders/{c['file']}", "rendered_at": c.get("rendered_at", 0),
-                            "thumb": f"/api/projects/{p['id']}/clips/{c['id']}/thumb.jpg?v={c['file']}"})
-    return sorted(out, key=lambda v: -v["rendered_at"])
+                            "thumb": f"/api/projects/{p['id']}/clips/{c['id']}/thumb.jpg?v={c['file']}",
+                            "origin": p.get("origin") or {}, "stale": bool(c.get("stale")),
+                            "monetizable": config.MONET_MIN <= (c.get("out_duration") or (c["end"] - c["start"])) <= 180})
+    return sorted(out, key=lambda v: (not v["monetizable"], -v["rendered_at"]))
 
 
 @app.get("/api/hub/posts")
@@ -557,6 +600,9 @@ async def hub_new_post(data: str = Form(...), video: UploadFile | None = File(No
         if acc and acc["platform"] == "tiktok" and (t.get("options") or {}).get("mode") == "direct" \
                 and not (t.get("options") or {}).get("privacy"):
             raise HTTPException(400, "TikTok: escolha quem pode ver o vídeo")
+    ck = d.get("checklist") or {}
+    if not (ck.get("rights") and ck.get("music") and ck.get("transform")):
+        raise HTTPException(400, "confirme o checklist de monetização antes de publicar")
     if d.get("scheduled"):
         try:
             if hub.to_utc(d["scheduled"], d.get("timezone")) < time.time() + 11 * 60:
@@ -577,12 +623,27 @@ async def hub_new_post(data: str = Form(...), video: UploadFile | None = File(No
         c = _clip(p, src["clip"])
         if not c.get("file"):
             raise HTTPException(400, "esse corte ainda não foi renderizado")
+        if c.get("stale"):
+            raise HTTPException(400, "esse corte tem alterações não renderizadas: renderize antes de publicar")
+        origin = p.get("origin") or {}
+        if origin.get("rights") not in ("proprio", "autorizado"):
+            raise HTTPException(400, "defina a origem do conteúdo do projeto (seu ou autorizado) antes de publicar")
         d["video"] = str(config.DATA / p["id"] / "renders" / c["file"])
         d["source"] = {"project": p["id"], "clip": c["id"], "hook": c.get("hook"), "score": c.get("score"),
-                       "title": c.get("title")}
+                       "title": c.get("title"), "game": "game" in (c.get("modes") or [])}
+        d["origin"] = origin
         d["thumb"] = f"/api/projects/{p['id']}/clips/{c['id']}/thumb.jpg?v={c['file']}"
     else:
         raise HTTPException(400, "escolha um vídeo")
+    if video and video.filename:
+        if (d.get("origin") or {}).get("rights") not in ("proprio", "autorizado"):
+            raise HTTPException(400, "diga de onde é o vídeo: seu ou autorizado pelo criador")
+    # padrão monetizável: duração do vídeo final entre 61 s e ~3 min
+    dur = convert.probe(Path(d["video"]))["duration"]
+    if dur < config.MONET_MIN - 0.5:
+        raise HTTPException(400, f"o vídeo tem {dur:.0f} s: o padrão monetizável exige pelo menos {config.MONET_MIN} s (o TikTok só paga acima de 1 min)")
+    if dur > 180 and any((social.account(t["account"]) or {}).get("platform") == "youtube" for t in d["targets"]):
+        raise HTTPException(400, f"o vídeo tem {dur:.0f} s: Shorts do YouTube vão até 3 min")
     if cover and cover.filename:
         cf = hub.COVERS / f"{int(time.time() * 1000)}.jpg"
         cf.write_bytes(await cover.read())

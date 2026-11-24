@@ -183,8 +183,9 @@ let C = null;
 async function composer(pre) {
   const vids = await api("/api/hub/videos");
   const accs = accounts().filter(a => !a.reauth);
-  C = {video: null, file: null, cover: null, coverMs: null, sel: accs.filter(a => a.platform !== "facebook").map(a => a.id), title: "", caption: "", tags: [],
-       per: {}, when: "now", sched: "", vids, tt: {}, ttInfo: {}};
+  // com mais de uma conta, nada vem marcado: escolher sempre evita postar no canal errado
+  C = {video: null, file: null, cover: null, coverMs: null, sel: accs.length === 1 ? [accs[0].id] : [], title: "", caption: "", tags: [],
+       per: {}, when: "now", sched: "", vids, tt: {}, ttInfo: {}, ck: {rights: false, music: false, transform: false}, upOrigin: {}};
   if (pre) { const [p, c] = pre.split(":"); const v = vids.find(x => x.project === p && x.clip === c); if (v) pickVideo(v, true) }
   renderComposer();
   accs.filter(a => a.platform === "tiktok").forEach(a => loadTT(a.id));
@@ -198,7 +199,7 @@ function splitCaption(text) {
   return {text: text.replace(/#[\p{L}\p{N}_]+/gu, "").replace(/\s+$/g, "").trim(), tags};
 }
 function pickVideo(v, silent) {
-  C.video = v; C.file = null;
+  C.video = v; C.file = null; C.ck = {rights: false, music: false, transform: false};
   const sp = splitCaption(v.caption || "");
   C.title = v.title; C.caption = sp.text; C.tags = [...new Set(sp.tags)];
   C.cover = null; C.coverMs = null;
@@ -238,7 +239,7 @@ function renderComposer() {
           ${C.cover ? `<div class="hint" style="margin-top:6px">${C.coverMs != null ? `Capa no segundo ${(C.coverMs / 1000).toFixed(1)}: vale para YouTube, Instagram e TikTok.` : "Imagem própria: vale só para o YouTube (Instagram e TikTok usam um quadro do vídeo)."}</div>` : ""}
           <button class="btn sm ghost" style="margin-top:10px;width:100%;justify-content:center" onclick="Hub.changeVideo()">Trocar vídeo</button>`
         : `<div class="cardx"><div style="font-weight:700;margin-bottom:10px">Escolha um corte</div>
-            ${C.vids.length ? `<div class="vpick">${C.vids.map((v, i) => `<div class="vp" style="background-image:url('${v.thumb}')" onclick="Hub.pick(${i})" title="${esc(v.project_title)}"><span>${esc(v.title)}</span></div>`).join("")}</div>` : `<div class="hint">Nenhum corte renderizado ainda.</div>`}
+            ${C.vids.length ? `<div class="vpick">${C.vids.map((v, i) => `<div class="vp" style="background-image:url('${v.thumb}');${v.monetizable ? "" : "opacity:.45"}" onclick="Hub.pick(${i})" title="${esc(v.project_title)}${v.monetizable ? "" : " — fora do padrão (menos de 61 s)"}"><span>${v.monetizable ? "💰 " : "⚠ "}${esc(v.title)}</span></div>`).join("")}</div>` : `<div class="hint">Nenhum corte renderizado ainda.</div>`}
             <div class="or">ou</div>
             <label class="filebtn">${I.upload}<span>Enviar um vídeo do computador</span><input type="file" accept="video/*" hidden onchange="Hub.videoFile(this.files[0])"></label></div>`}
       </div>
@@ -262,10 +263,35 @@ function renderComposer() {
           ${C.when === "sched" ? `<input type="datetime-local" id="cs" min="${minDt}" value="${C.sched || ""}" style="color-scheme:dark">
             ${[["hoje 18h", 0, 18], ["hoje 21h", 0, 21], ["amanhã 12h", 1, 12], ["amanhã 19h", 1, 19]].map(([n, d, h]) => `<span class="chip" onclick="Hub.quick(${d},${h})">${n}</span>`).join("")}` : ""}
         </div>${C.when === "sched" ? `<div class="hint">Fuso: ${esc(ST.timezone)}. ${pls.some(k => ["youtube", "facebook"].includes(k)) ? "YouTube e Facebook agendam sozinhos. " : ""}${pls.some(k => ["instagram", "tiktok"].includes(k)) ? "<b>Instagram e TikTok são publicados pelo seu Mac: deixe-o ligado com o app aberto no horário.</b>" : ""}</div>` : ""}</div>
+        ${monetBlock()}
         <div style="display:flex;gap:10px;align-items:center;margin-top:4px"><button class="btn pri" id="pub" style="padding:12px 22px;font-size:15px" onclick="Hub.publish()">${C.when === "sched" ? "📅 Agendar" : "🚀 Publicar agora"}</button>
           <span class="hint">${C.sel.length ? `em ${accounts().filter(a => C.sel.includes(a.id)).map(a => PL[a.platform].n).join(", ")}` : "escolha pelo menos uma conta"}</span></div>
       </div></div></div>`;
   bindComposer();
+}
+function curOrigin() { return C.video ? (C.video.origin || {}) : C.upOrigin }
+function ytPreview() {
+  const o = curOrigin(), tags = [...C.tags.map(t => "#" + t)]; if (!tags.map(t => t.toLowerCase()).includes("#shorts")) tags.push("#shorts");
+  const credit = o.rights === "autorizado" ? [o.channel ? `📺 Corte de: ${o.channel}` : "📺 Corte autorizado", o.url ? `▶️ Vídeo completo: ${o.url}` : "", o.channel_url ? `🔔 Canal original: ${o.channel_url}` : ""].filter(Boolean).join("\n")
+    : o.rights === "proprio" && o.url ? `▶️ Vídeo completo: ${o.url}` : "";
+  return [C.caption.trim(), credit, tags.join(" ")].filter(Boolean).join("\n\n");
+}
+function monetBlock() {
+  const o = curOrigin(), v = C.video, ok = C.ck.rights && C.ck.music && C.ck.transform;
+  const short = v && !v.monetizable;
+  const item = (k, txt, tip) => `<label style="display:flex;gap:9px;align-items:flex-start;font-size:13px;line-height:1.4"><input type="checkbox" ${C.ck[k] ? "checked" : ""} onchange="Hub.ck('${k}',this.checked)" style="margin-top:2px;accent-color:var(--acc)"><span>${txt} <span class="q" data-tip="${esc(tip)}">?</span></span></label>`;
+  return `<div class="cardx" style="padding:14px;border-color:${ok && !short ? "#34d39955" : "#ffd60a55"}">
+    <div style="font-weight:800;margin-bottom:10px">💰 Padrão monetizável <span class="hint" style="font-weight:500">— obrigatório</span></div>
+    ${short ? `<div class="hint" style="color:var(--bad);margin-bottom:10px">Este corte tem menos de 61 s. Abra no editor, use “Estender até 61 s” e renderize de novo.</div>` : ""}
+    ${!C.video && C.file ? `<div class="rgrid" style="margin-bottom:10px">${[["proprio", "É meu"], ["autorizado", "Tenho autorização"]].map(([k, n]) => `<label class="ropt ${C.upOrigin.rights === k ? "on" : ""}" onclick="Hub.upRights('${k}')"><b>${n}</b></label>`).join("")}</div>
+      ${C.upOrigin.rights === "autorizado" ? `<div class="fgrid" style="grid-template-columns:1fr 1fr;margin-bottom:10px"><input type="text" placeholder="Canal original (crédito)" value="${esc(C.upOrigin.channel || "")}" oninput="Hub.upO('channel',this.value)"><input type="text" placeholder="Link do vídeo original" value="${esc(C.upOrigin.url || "")}" oninput="Hub.upO('url',this.value)"></div>` : ""}` : ""}
+    ${C.video && !["proprio", "autorizado"].includes(o.rights) ? `<div class="hint" style="color:var(--warn);margin-bottom:10px">⚠ A origem deste projeto não foi definida. <a href="#${C.video.project}" style="color:var(--acc)">Definir no projeto</a></div>` : ""}
+    <div style="display:flex;flex-direction:column;gap:8px">
+      ${item("rights", o.rights === "proprio" ? "O conteúdo é <b>meu</b>." : o.rights === "autorizado" ? `Tenho <b>autorização</b> para cortar e monetizar${o.channel ? ` o conteúdo de <b>${esc(o.channel)}</b>` : ""}.` : "Tenho os direitos ou autorização deste conteúdo.", "O YouTube recusa monetizar cortes de terceiros sem permissão (conteúdo reutilizado).")}
+      ${item("music", "Não há <b>música de terceiros</b> tocando alto (ou estou ciente de que pode ser reivindicada).", "Música no fundo, inclusive trilha de jogo, costuma gerar reivindicação de direitos autorais, e a receita vai para o dono da música.")}
+      ${item("transform", "O corte tem <b>edição/transformação</b> (gancho, legenda, contexto), não é só um trecho copiado.", "Cortes sem edição de outros criadores ficam fora da divisão de receita dos Shorts.")}
+    </div>
+    <details class="per" style="margin-top:12px"><summary>Prévia da descrição no YouTube</summary><pre style="white-space:pre-wrap;font:12.5px/1.5 -apple-system,system-ui;margin:10px 0 0;color:var(--mute)">${esc(ytPreview())}</pre></details></div>`;
 }
 function bindComposer() {
   const upd = () => { const n = (C.caption + (C.tags.length ? "\n\n" + C.tags.map(t => "#" + t).join(" ") : "")).length; const e = $("#ccn"); if (e) { e.textContent = `${n} / 2200`; e.classList.toggle("over", n > 2200) } };
@@ -296,6 +322,10 @@ async function publish() {
   if (C.when === "sched" && !C.sched) return toast("Escolha a data e a hora");
   const capLen = (C.caption + (C.tags.length ? "\n\n" + C.tags.map(t => "#" + t).join(" ") : "")).length;
   if (capLen > 2200) return toast("Legenda + hashtags passam de 2200 caracteres");
+  if (C.video && !C.video.monetizable) return toast("Este corte tem menos de 61 s: estenda no editor e renderize de novo");
+  if (C.video && !["proprio", "autorizado"].includes(curOrigin().rights)) return toast("Defina a origem do conteúdo no projeto antes de publicar");
+  if (!C.video && !["proprio", "autorizado"].includes(C.upOrigin.rights)) return toast("Diga de onde é o vídeo: seu ou autorizado");
+  if (!(C.ck.rights && C.ck.music && C.ck.transform)) return toast("Confirme os 3 itens do padrão monetizável");
   const targets = [];
   for (const a of accounts().filter(a => C.sel.includes(a.id))) {
     const t = {account: a.id};
@@ -310,7 +340,8 @@ async function publish() {
     targets.push(t);
   }
   const data = {targets, title: C.title.trim(), caption: C.caption, hashtags: C.tags, per_platform: C.per,
-    scheduled: C.when === "sched" ? C.sched + ":00" : null, timezone: ST.timezone, cover_ms: C.coverMs,
+    scheduled: C.when === "sched" ? C.sched + ":00" : null, timezone: ST.timezone, cover_ms: C.coverMs, checklist: C.ck,
+    origin: C.video ? undefined : C.upOrigin,
     source: C.video ? {project: C.video.project, clip: C.video.clip} : null};
   const fd = new FormData(); fd.append("data", JSON.stringify(data));
   if (C.file) fd.append("video", C.file);
@@ -463,6 +494,7 @@ async function chDel(id) { if (!confirm("Parar de acompanhar este canal? (os pro
 async function chLatest(id) { try { const p = await postJSON(`/api/channels/${id}/latest`); toast("Projeto criado"); go(p.id) } catch (e) { toast(e.message) } }
 
 window.Hub = {route, leave, saveApp, rmApp, rmAcc, saveTz, accounts: () => accountsView(),
+  ck: (k, v) => { C.ck[k] = v; renderComposer() }, upRights: r => { C.upOrigin.rights = r; renderComposer() }, upO: (k, v) => { C.upOrigin[k] = v },
   copy: t => { navigator.clipboard.writeText(t); toast("Copiado") },
   pick: i => pickVideo(C.vids[i]), videoFile, coverFile, grabCover, changeVideo: () => { C.video = null; C.file = null; renderComposer() },
   toggleAcc: id => { C.sel = C.sel.includes(id) ? C.sel.filter(x => x !== id) : [...C.sel, id]; renderComposer() },

@@ -189,13 +189,14 @@ def _yt_token(acc):
     return tok["access_token"]
 
 
-def yt_upload(acc, video, title, description, tags, privacy="public", publish_at_utc=None, progress=None):
+def yt_upload(acc, video, title, description, tags, privacy="public", publish_at_utc=None, progress=None, category="24"):
     tok = _yt_token(acc)
-    status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}
+    status = {"privacyStatus": privacy, "selfDeclaredMadeForKids": False, "containsSyntheticMedia": False}
     if publish_at_utc:                                    # agendamento nativo: o YouTube publica sozinho
         status.update(privacyStatus="private", publishAt=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(publish_at_utc)))
     body = {"snippet": {"title": title[:100] or "Corte", "description": description[:5000],
-                        "tags": [t.lstrip("#") for t in tags][:30], "categoryId": "22"}, "status": status}
+                        "tags": [t.lstrip("#") for t in tags][:30], "categoryId": category,   # 20 Jogos, 24 Entretenimento
+                        "defaultLanguage": "pt-BR", "defaultAudioLanguage": "pt-BR"}, "status": status}
     size = Path(video).stat().st_size
     r = requests.post("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
                       headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json; charset=UTF-8",

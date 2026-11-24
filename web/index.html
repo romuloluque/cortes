@@ -282,6 +282,19 @@ main{overflow:auto;min-height:0;position:relative}
 .modal h3{margin:0 0 4px;font-size:19px}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:13px;color:var(--mute);margin-top:10px}
 
+/* padrão monetizável */
+.rights{margin-top:18px;text-align:left;background:var(--s1);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+.rights .rq{font-size:13.5px;color:var(--mute);margin-bottom:10px}.rights .rq b{color:var(--text)}
+.rgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ropt{display:flex;flex-direction:column;gap:2px;border:2px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;font-size:14px}
+.ropt input{display:none}.ropt span{font-size:12px;color:var(--mute)}
+.ropt.on{border-color:var(--acc);background:#ffd60a10}
+.shake{animation:shake .5s}@keyframes shake{25%{transform:translateX(-6px)}50%{transform:translateX(6px)}75%{transform:translateX(-3px)}}
+.origin{margin-top:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:13px}
+.origin.bad{border-color:#fbbf2466;background:#fbbf2412}
+.money{position:absolute;bottom:9px;left:9px;font-size:11.5px;font-weight:800;padding:3px 7px;border-radius:7px;z-index:2}
+.money.ok{background:#34d399;color:#04130c}.money.no{background:#fbbf24;color:#1a1200}
+
 /* plano de edição na linha do tempo */
 .tl .cutz{position:absolute;top:0;bottom:0;background:repeating-linear-gradient(135deg,#0a0b0e 0 4px,#2a2e37 4px 7px);opacity:.85;z-index:1;pointer-events:none;border-left:1px solid #000;border-right:1px solid #000}
 .tl .hk{position:absolute;bottom:0;height:7px;background:var(--violet);z-index:2;pointer-events:none;border-radius:3px 3px 0 0}
@@ -416,7 +429,7 @@ const STEPS = [["baixando o vídeo","Baixando o vídeo"],["transcrevendo o áudi
 const BUSY = ["na fila","analisando","renderizando"];
 
 let STYLES = [], cur = null, proj = null, timer = null, prevState = {};
-let opts = Object.assign({count:10, min_s:25, max_s:75, style:"classico", auto_render:true, instructions:"", cut_from:"", cut_to:"", hook_on:true, cut_pauses:true, sfx:true}, store.get("opts", {}));
+let opts = Object.assign({count:10, min_s:61, max_s:90, style:"classico", auto_render:true, instructions:"", cut_from:"", cut_to:"", hook_on:true, cut_pauses:true, sfx:true}, store.get("opts", {}));
 
 /* ---------- lista lateral ---------- */
 const stepLabel = s => (STEPS.find(x => x[0] === s) || [s, s])[1];
@@ -478,7 +491,7 @@ function route() {
 function optSummary() {
   const t = opts.cut_from || opts.cut_to ? `${opts.cut_from||"0:00"} → ${opts.cut_to||"fim"}` : "vídeo todo";
   return `<span class="chip" onclick="togglePanel()"><b>${opts.count}</b> cortes</span>
-    <span class="chip" onclick="togglePanel()"><b>${opts.min_s}–${opts.max_s}s</b></span>
+    <span class="chip" onclick="togglePanel()">💰 <b>${opts.min_s}–${opts.max_s}s</b></span>
     <span class="chip" onclick="togglePanel()">trecho: <b>${esc(t)}</b></span>
     <span class="chip" onclick="togglePanel()">legenda: <b>${STYLE_NAMES[opts.style]||opts.style}</b></span>
     ${opts.instructions ? `<span class="chip" onclick="togglePanel()">${I.spark}<b>${esc(opts.instructions.slice(0,28))}${opts.instructions.length>28?"…":""}</b></span>` : ""}
@@ -493,12 +506,20 @@ function renderHome() {
       <button class="btn pri" id="go" onclick="create()">${I.spark}Criar cortes</button></div>
     <div class="or">ou</div>
     <label class="filebtn" id="fb">${I.upload}<span id="fname">Escolher um vídeo do computador</span><input type="file" id="file" accept="video/*" hidden></label>
+    <div class="rights" id="rights">
+      <div class="rq">💰 Padrão monetizável · <b>de onde é esse vídeo?</b> <span class="q" data-tip="O YouTube não monetiza cortes de vídeos de outras pessoas sem autorização (regra de conteúdo reutilizado). Por isso essa resposta é obrigatória.">?</span></div>
+      <div class="rgrid">
+        <label class="ropt ${opts.rights === "proprio" ? "on" : ""}"><input type="radio" name="rights" value="proprio" ${opts.rights === "proprio" ? "checked" : ""}><b>É meu</b><span>live, podcast ou vídeo que eu fiz</span></label>
+        <label class="ropt ${opts.rights === "autorizado" ? "on" : ""}"><input type="radio" name="rights" value="autorizado" ${opts.rights === "autorizado" ? "checked" : ""}><b>Tenho autorização</b><span>o criador permite cortes (programa de cortes, acordo)</span></label>
+      </div>
+      <input type="text" id="rnote" placeholder="Como foi autorizado? (opcional — ex.: programa de cortes oficial, combinado por e-mail)" value="${esc(opts.rights_note || "")}" style="width:100%;margin-top:8px;${opts.rights === "autorizado" ? "" : "display:none"}">
+    </div>
     <div class="optsum" id="optsum">${optSummary()}</div>
     <div class="panel" id="panel">
       <div class="fgrid">
         <label class="field">Quantos cortes<input type="number" id="o_count" min="1" max="40" value="${opts.count}"></label>
-        <label class="field">Duração mín. (s)<input type="number" id="o_min" min="5" value="${opts.min_s}"></label>
-        <label class="field">Duração máx. (s)<input type="number" id="o_max" min="10" value="${opts.max_s}"></label>
+        <label class="field">Duração mín. (s) <span class="q" data-tip="Travado em 61 s: o TikTok só paga vídeos acima de 1 minuto e o YouTube Shorts aceita até 3 minutos.">?</span><input type="number" id="o_min" min="61" value="${opts.min_s}"></label>
+        <label class="field">Duração máx. (s)<input type="number" id="o_max" min="76" max="175" value="${opts.max_s}"></label>
         <div class="field" style="justify-content:flex-end;padding-bottom:9px"><label class="switch"><input type="checkbox" id="o_auto" ${opts.auto_render?"checked":""}><i></i>Renderizar sozinho <span class="q" data-tip="Quando a IA terminar de escolher, os vídeos já começam a ser gerados. Desligue se quiser revisar antes.">?</span></label></div>
         <div class="field full" style="flex-direction:row;flex-wrap:wrap;gap:22px">
           <label class="switch"><input type="checkbox" id="o_hook" ${opts.hook_on?"checked":""}><i></i>Gancho no início <span class="q" data-tip="A frase mais forte do corte aparece antes do começo, para prender quem rola o feed.">?</span></label>
@@ -534,6 +555,10 @@ function renderHome() {
   for (const [id, k, num] of [["o_count","count",1],["o_min","min_s",1],["o_max","max_s",1],["o_from","cut_from"],["o_to","cut_to"],["o_instr","instructions"]])
     $("#"+id).oninput = e => { opts[k] = num ? +e.target.value : e.target.value.trim(); saveOpts() };
   $("#o_auto").onchange = e => { opts.auto_render = e.target.checked; saveOpts() };
+  $$('[name="rights"]').forEach(r => r.onchange = () => { opts.rights = r.value; saveOpts(); $$(".ropt").forEach(x => x.classList.toggle("on", x.querySelector("input").checked)); $("#rnote").style.display = r.value === "autorizado" ? "" : "none" });
+  $("#rnote").oninput = e => { opts.rights_note = e.target.value; saveOpts() };
+  $("#o_min").onchange = e => { opts.min_s = Math.max(61, +e.target.value || 61); e.target.value = opts.min_s; if (opts.max_s < opts.min_s + 15) { opts.max_s = opts.min_s + 15; $("#o_max").value = opts.max_s } saveOpts() };
+  $("#o_max").onchange = e => { opts.max_s = Math.min(175, Math.max(opts.min_s + 15, +e.target.value || 90)); e.target.value = opts.max_s; saveOpts() };
   $("#o_hook").onchange = e => { opts.hook_on = e.target.checked; saveOpts() };
   $("#o_pause").onchange = e => { opts.cut_pauses = e.target.checked; saveOpts() };
   $("#o_sfx").onchange = e => { opts.sfx = e.target.checked; saveOpts() };
@@ -547,10 +572,11 @@ function clearInstr() { const t = $("#o_instr"); t.value = ""; t.oninput({target
 async function create(fileOverride) {
   const url = $("#url")?.value.trim() || "", f = fileOverride || $("#file")?.files[0];
   if (!f && !url) { $("#url")?.focus(); return toast("Cole um link ou escolha um vídeo") }
+  if (!["proprio", "autorizado"].includes(opts.rights)) { $("#rights")?.scrollIntoView({block: "center"}); $("#rights")?.classList.add("shake"); setTimeout(() => $("#rights")?.classList.remove("shake"), 600); return toast("Diga de onde é o vídeo (obrigatório para monetizar)") }
   for (const k of ["cut_from","cut_to"]) if (opts[k] && !/^\d+(:\d{1,2}){0,2}$/.test(opts[k])) return toast("Trecho: use o formato 1:02:03");
   const fd = new FormData();
   if (f) fd.append("file", f); else fd.append("url", url);
-  for (const k of ["count","min_s","max_s","style","instructions","cut_from","cut_to"]) fd.append(k, opts[k] ?? "");
+  for (const k of ["count","min_s","max_s","style","instructions","cut_from","cut_to","rights","rights_note"]) fd.append(k, opts[k] ?? "");
   for (const k of ["auto_render","hook_on","cut_pauses","sfx"]) fd.append(k, opts[k] ? "true" : "false");
   const b = $("#go"); if (b) { b.disabled = true; b.innerHTML = `<span class="spin"></span>${f ? "Enviando…" : "Criando…"}` }
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
@@ -642,7 +668,7 @@ function renderGallery() {
   const p = proj, clips = sorted();
   const rendered = clips.filter(c => c.file).length, busy = clips.filter(c => BUSY.includes(c.status));
   document.title = busy.length ? `(${rendered}/${clips.length}) ${p.title}` : p.title;
-  const sig = JSON.stringify([p.id, clips.map(c => [c.id, c.file, c.status, c.stale, c.title, c.start, c.end, c.score]), gsort]);
+  const sig = JSON.stringify([p.id, clips.map(c => [c.id, c.file, c.status, c.stale, c.title, c.start, c.end, c.score]), gsort, p.origin, p.compilation]);
   if (sig === gallerySig && $(".gallery")) return updateProgress();
   gallerySig = sig;
   const pending = clips.filter(c => !c.file || c.stale).length;
@@ -654,11 +680,16 @@ function renderGallery() {
         <a class="btn ${rendered?"pri":""}" ${rendered ? `href="/api/projects/${p.id}/zip"` : 'aria-disabled="true" style="opacity:.4;pointer-events:none"'}>${I.dl}Baixar todos</a>
         <div class="menu" id="pmenu"><button class="btn icon" onclick="toggleMenu(event)" title="Mais">${I.dots}</button><div class="dd">
           <button onclick="redoDialog()">${I.redo}Pedir outros cortes</button>
+          <button onclick="makeCompilation()">${I.film}Gerar compilado longo (YouTube)</button>
+          <button onclick="editOrigin()">💰 Origem e crédito do vídeo</button>
           <button onclick="openFolder()">${I.folder}Abrir pasta no Finder</button>
           ${p.source.startsWith("http") ? `<a href="${esc(p.source)}" target="_blank">${I.link}Ver vídeo original</a>` : ""}
           <button onclick="showKeys()">${I.kb}Atalhos de teclado</button>
           <button class="danger" onclick="del()">${I.trash}Apagar projeto</button></div></div>
       </div></div>
+    ${originBox(p)}
+    ${p.compilation ? `<div class="origin">🎬 <b>Compilado longo</b> · ${p.compilation.status === "renderizando" ? `<span class="spin" style="width:12px;height:12px;color:var(--acc)"></span> gerando ${Math.round((p.compilation.progress || 0) * 100)}%` : p.compilation.status === "erro" ? `<span style="color:var(--bad)">erro: ${esc((p.compilation.error || "").slice(0, 120))}</span>` : `${dur(p.compilation.duration)} · ${p.compilation.clips.length} trechos${p.compilation.long_enough ? "" : ` · <span style="color:var(--warn)">abaixo de 8 min: peça mais cortes para render mais horas</span>`}`}
+      <span style="flex:1"></span>${p.compilation.file && p.compilation.status === "pronto" ? `<a class="btn sm" href="/media/${p.id}/renders/${p.compilation.file}" download>${I.dl}Baixar</a>` : ""}</div>` : ""}
     ${busy.length ? `<div class="rbar"><span class="spin" style="color:var(--acc)"></span><span id="rtxt"></span><div class="bar"><i id="rbar"></i></div><span class="hint" id="reta"></span></div>` : ""}
     <div class="toolbar"><span class="cnt">Cortes</span><div class="seg">
       <button class="${gsort==="score"?"on":""}" onclick="setSort('score')">Melhores primeiro</button>
@@ -668,6 +699,35 @@ function renderGallery() {
   bindCards();
   updateProgress();
 }
+function originBox(p) {
+  const o = p.origin || {};
+  if (!["proprio", "autorizado"].includes(o.rights))
+    return `<div class="origin bad">⚠ <b>Origem do conteúdo não definida</b> — obrigatória para publicar (padrão monetizável).<span style="flex:1"></span><button class="btn sm pri" onclick="editOrigin()">Definir agora</button></div>`;
+  return `<div class="origin">💰 ${o.rights === "proprio" ? "<b>Conteúdo seu</b>" : `<b>Corte autorizado</b>${o.channel ? ` · crédito: <b>${esc(o.channel)}</b>` : ""}`}${o.note ? ` · <span class="hint">${esc(o.note)}</span>` : ""}
+    ${o.url ? `<a class="hint" href="${esc(o.url)}" target="_blank">vídeo original ↗</a>` : ""}<span style="flex:1"></span><button class="btn sm ghost" onclick="editOrigin()">Editar</button></div>`;
+}
+function editOrigin() {
+  const o = proj.origin || {};
+  modal(`<h3>Origem do conteúdo</h3><div class="hint">Obrigatório para publicar. Aparece como crédito na descrição (YouTube e Facebook mostram o link do original).</div>
+    <div class="rgrid" style="margin-top:14px">
+      <label class="ropt ${o.rights === "proprio" ? "on" : ""}"><input type="radio" name="or" value="proprio" ${o.rights === "proprio" ? "checked" : ""}><b>É meu</b><span>conteúdo que eu fiz</span></label>
+      <label class="ropt ${o.rights === "autorizado" ? "on" : ""}"><input type="radio" name="or" value="autorizado" ${o.rights === "autorizado" ? "checked" : ""}><b>Tenho autorização</b><span>o criador permite cortes</span></label></div>
+    <div class="fgrid" style="grid-template-columns:1fr 1fr;margin-top:12px">
+      <label class="field">Canal original (crédito)<input type="text" id="oc" value="${esc(o.channel || "")}"></label>
+      <label class="field">Link do vídeo original<input type="text" id="ou" value="${esc(o.url || "")}"></label>
+      <label class="field full">Como foi autorizado (opcional)<input type="text" id="on" value="${esc(o.note || "")}"></label></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn pri" onclick="saveOrigin()">Salvar</button></div>`);
+  $$('[name="or"]').forEach(r => r.onchange = () => $$("#mbox .ropt").forEach(x => x.classList.toggle("on", x.querySelector("input").checked)));
+}
+async function saveOrigin() {
+  const r = $('[name="or"]:checked'); if (!r) return toast("Escolha: seu ou autorizado");
+  try { proj.origin = await patchJSON(`/api/projects/${proj.id}/origin`, {rights: r.value, channel: $("#oc").value, url: $("#ou").value, note: $("#on").value}); closeModal(); gallerySig = ""; renderGallery(); toast("Origem salva") } catch (e) { toast(e.message) }
+}
+async function makeCompilation() {
+  if (proj.compilation?.status === "renderizando") return toast("Já está gerando");
+  try { await postJSON(`/api/projects/${proj.id}/compilation`); toast("Gerando compilado longo…"); gallerySig = ""; setTimeout(loadProject, 800); pollComp() } catch (e) { toast(e.message) }
+}
+function pollComp() { setTimeout(async () => { if (!proj) return; await loadProject(); if (proj.compilation?.status === "renderizando") pollComp() }, 2500) }
 function setSort(s) { gsort = s; store.set("sort", s); renderGallery() }
 const sorted = () => [...proj.clips].sort((a,b) => gsort === "time" ? a.start - b.start : b.score - a.score);
 const scClass = s => s >= 85 ? "hi" : s >= 70 ? "md" : "lo";
@@ -675,7 +735,10 @@ const thumbUrl = c => `/api/projects/${proj.id}/clips/${c.id}/thumb.jpg?v=${enco
 
 function card(c) {
   const busy = BUSY.includes(c.status);
-  const tag = c.status === "erro" ? `<span class="tag err">erro</span>` : c.stale ? `<span class="tag stale">alterado</span>` : !c.file && !busy ? `<span class="tag todo">não renderizado</span>` : "";
+  const fdur = c.out_duration || (c.end - c.start);           // renders antigos não guardavam a duração final
+  const short = c.file && !c.stale && fdur < 61;
+  const tag = c.status === "erro" ? `<span class="tag err">erro</span>` : c.stale ? `<span class="tag stale">alterado</span>` : !c.file && !busy ? `<span class="tag todo">não renderizado</span>`
+    : c.file ? `<span class="money ${short ? "no" : "ok"}" title="${short ? "abaixo de 61 s: não monetiza no TikTok e está fora do padrão" : "dentro do padrão monetizável"}">${short ? "⚠ curto" : "💰"}</span>` : "";
   const ov = busy ? `<div class="ov" id="ov-${c.id}"><div class="ring" style="--p:${Math.round((c.progress||0)*100)}"><span>${c.status==="renderizando" ? Math.round((c.progress||0)*100)+"%" : '<span class="spin" style="width:14px;height:14px"></span>'}</span></div><span class="ovt">${c.status==="na fila" ? "na fila" : c.status==="analisando" ? "enquadrando" : "renderizando"}</span></div>` : "";
   return `<div class="card" data-id="${c.id}" onclick="openEditor('${c.id}')">
     <div class="vb" style="background-image:url('${thumbUrl(c)}')">
@@ -976,6 +1039,7 @@ function renderTab() {
       <div class="durbar"><div class="row"><span>Original <b>${dur(orig)}</b></span><span style="font-size:18px">→</span><span>Vídeo final <b style="color:var(--acc)">${P ? "≈ " + dur(fin) : "…"}</b></span></div>
         ${P ? `<div class="track"><i style="width:${hookLen / fin * 100}%;background:var(--violet)"></i><i style="flex:1;background:var(--acc)"></i></div>
         <div class="legend" style="justify-content:flex-start;margin-top:8px">${hookLen ? `<span><i class="lg-hook"></i>gancho ${hookLen.toFixed(1)}s</span>` : ""}<span><i class="lg-sel" style="background:var(--acc)"></i>corte ${dur(fin - hookLen)}</span>${P.removed ? `<span><i class="lg-cut"></i>${P.removed}s de pausas removidas</span>` : ""}</div>` : ""}</div>
+      ${P && !P.monetizable ? `<div class="origin bad" style="margin:0 0 12px">⚠ <div style="flex:1">O vídeo final fica com <b>${dur(fin)}</b>: abaixo de <b>61 s</b> não monetiza no TikTok e sai do padrão.</div><button class="btn sm pri" onclick="extendMin()">Estender até 61 s</button></div>` : P ? `<div class="hint" style="margin:-6px 0 12px">💰 Dentro do padrão monetizável (61 s a 3 min).</div>` : ""}
       ${card2("hook_on", hookOn, "🎣", "#a78bfa", "Gancho no início", "A frase mais forte aparece antes, para prender quem está rolando o feed.",
         c.hook_words ? (P?.hook ? `Abre com “${esc(hookText(c))}”` : `Frase escolhida: “${esc(hookText(c))}” (já está no começo, então não repete)`) : "A IA não achou uma frase boa para gancho neste corte.",
         "A IA escolhe uma frase de impacto do meio ou do fim do corte. Ela toca primeiro, com um flash e um whoosh, e depois o corte começa normalmente.")}
@@ -1016,6 +1080,11 @@ async function setClip(body, quiet) {
     if (["hook_on", "cut_pauses", "zoom", "sfx", "layout", "manual", "word_edits"].some(k => k in body)) schedulePlan();
     if (c.stale && edMode === "v" && !$(".player .note")) setupPlayer();
   } catch (e) { toast(e.message) }
+}
+async function extendMin() {
+  try { const c = await patchJSON(`/api/projects/${proj.id}/clips/${edClip}`, {extend_min: true}); Object.assign(clipById(edClip), c);
+    setupTimeline(); edWords = await api(`/api/projects/${proj.id}/clips/${edClip}/words?pad=25`); drawWave(); drawSel(); edFooter(); gallerySig = ""; schedulePlan();
+    toast(`Corte estendido até ${fmt(c.end - c.start, 0)} (fim de frase). Renderize de novo.`) } catch (e) { toast(e.message) }
 }
 function hookText(c) {
   const [a, b] = c.hook_words || []; const ws = edWords.filter(w => w.i >= a && w.i <= b).map(w => w.w);
@@ -1195,6 +1264,7 @@ addEventListener("keydown", e => {
 
 /* início */
 (async () => {
+  opts.min_s = Math.max(61, +opts.min_s || 61); opts.max_s = Math.max(opts.min_s + 15, Math.min(175, +opts.max_s || 90));
   STYLES = await api("/api/styles");
   while (!window.Hub || !window.Conv) await new Promise(r => setTimeout(r, 20));
   route();

@@ -24,3 +24,8 @@ CLAUDE_SELECT_MODEL = "opus"
 CLAUDE_FIX_MODEL = "sonnet"
 
 DATA.mkdir(parents=True, exist_ok=True)
+
+# Padrão monetizável (obrigatório): TikTok só paga vídeos acima de 1 min; YouTube Shorts aceita até 3 min.
+MONET_MIN = 61          # duração mínima do vídeo final (s)
+MONET_MAX = 90          # duração-alvo máxima dos cortes (s)
+MONET_HARD_MAX = 175    # limite absoluto (Shorts: até 180 s)

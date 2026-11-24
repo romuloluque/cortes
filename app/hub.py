@@ -106,11 +106,33 @@ def update_post(post_id, **kw):
         save_posts(posts)
 
 
+def credit_line(post, long=False):
+    """Crédito ao conteúdo original (obrigatório no padrão monetizável quando é autorizado)."""
+    o = post.get("origin") or {}
+    ch, url = o.get("channel"), o.get("url")
+    if o.get("rights") == "autorizado":
+        if long:
+            parts = [f"📺 Corte de: {ch}" if ch else "📺 Corte autorizado"]
+            if url:
+                parts.append(f"▶️ Vídeo completo: {url}")
+            if o.get("channel_url"):
+                parts.append(f"🔔 Canal original: {o['channel_url']}")
+            return "\n".join(parts)
+        return f"📺 Corte de: {ch}" if ch else ""
+    if o.get("rights") == "proprio" and long and url:
+        return f"▶️ Vídeo completo: {url}"
+    return ""
+
+
 def caption_text(post, platform=None):
-    tags = " ".join(t if t.startswith("#") else "#" + t for t in post.get("hashtags", []) if t.strip("# "))
+    tags = [t if t.startswith("#") else "#" + t for t in post.get("hashtags", []) if t.strip("# ")]
+    if platform == "youtube" and "#shorts" not in [t.lower() for t in tags]:
+        tags.append("#shorts")
     per = (post.get("per_platform") or {}).get(platform or "", {})
-    text = per.get("caption") or post.get("caption", "")
-    return (text.strip() + ("\n\n" + tags if tags else "")).strip()
+    text = (per.get("caption") or post.get("caption", "")).strip()
+    credit = credit_line(post, long=platform in ("youtube", "facebook"))
+    parts = [x for x in (text, credit, " ".join(tags)) if x]
+    return "\n\n".join(parts)
 
 
 def new_post(d: dict) -> dict:
@@ -124,7 +146,7 @@ def new_post(d: dict) -> dict:
                         "options": t.get("options") or {}, "remote_id": None, "url": None, "error": None})
     p = {"id": "cp_" + uuid.uuid4().hex[:12], "created": time.time(), "targets": targets,
          **{k: d.get(k) for k in ("title", "caption", "hashtags", "per_platform", "scheduled", "timezone",
-                                   "video", "cover_file", "cover_ms", "source", "thumb")}}
+                                   "video", "cover_file", "cover_ms", "source", "thumb", "origin", "checklist")}}
     if p.get("scheduled"):
         p["scheduled_utc"] = to_utc(p["scheduled"], p.get("timezone"))
         for t in targets:
@@ -154,9 +176,11 @@ def submit_target(post_id, idx):
         cap = caption_text(p, pl)
         if pl == "youtube":
             yt = (p.get("per_platform") or {}).get("youtube", {})
-            r = social.yt_upload(acc, p["video"], yt.get("title") or p.get("title") or "", yt.get("description") or cap,
+            desc = (yt.get("description") + "\n\n" + credit_line(p, True)).strip() if yt.get("description") else cap
+            r = social.yt_upload(acc, p["video"], yt.get("title") or p.get("title") or "", desc,
                                  p.get("hashtags", []), privacy=yt.get("privacy") or "public",
-                                 publish_at_utc=p.get("scheduled_utc") if native_sched else None)
+                                 publish_at_utc=p.get("scheduled_utc") if native_sched else None,
+                                 category="20" if (p.get("source") or {}).get("game") else "24")
             update_target(post_id, idx, status="agendado" if native_sched else "publicado", **r, done=time.time())
             if p.get("cover_file"):
                 threading.Thread(target=_yt_cover_later, args=(acc, r["remote_id"], p["cover_file"], post_id, idx), daemon=True).start()
