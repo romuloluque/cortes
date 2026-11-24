@@ -138,8 +138,8 @@
   --border-strong: var(--gray-200);
 
   --text: #12141a;
-  --text-muted: var(--gray-500);
-  --text-subtle: var(--gray-400);
+  --text-muted: #5b6270;
+  --text-subtle: var(--gray-500);
 
   --accent: var(--yellow-400);
   --accent-hover: var(--yellow-500);
@@ -197,8 +197,8 @@
     --border-strong: var(--gray-700);
 
     --text: #f2f4f7;
-    --text-muted: var(--gray-400);
-    --text-subtle: #5f6673;
+    --text-muted: #9aa2b0;
+    --text-subtle: #7d8593;
 
     --accent: var(--yellow-400);
     --accent-hover: var(--yellow-300);
@@ -253,8 +253,8 @@
   --border-strong: var(--gray-700);
 
   --text: #f2f4f7;
-  --text-muted: var(--gray-400);
-  --text-subtle: #5f6673;
+  --text-muted: #9aa2b0;
+  --text-subtle: #7d8593;
 
   --accent: var(--yellow-400);
   --accent-hover: var(--yellow-300);
