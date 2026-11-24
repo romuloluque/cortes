@@ -162,9 +162,12 @@ def framing_shots(pid, c, meta, setc):
         m = c["manual"]
         shots = [reframe.manual_game_shot(m["cam"], m["screen"], c["end"] - c["start"], meta["width"], meta["height"])]
     else:
-        analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"])
         stills = d / "stills.npy"
         fc = d / "facecam.json"
+        known = json.loads(fc.read_text()) if fc.exists() else {}
+        # com facecam conhecida, 5 quadros/s bastam para confirmar o layout (3x mais rápido)
+        analysis = reframe.analyze(d / "source.mp4", c["start"], c["end"], meta["width"], meta["height"],
+                                   fps=5 if known.get("face") else reframe.AN_FPS)
         with plock(pid):
             if not stills.exists():
                 np.save(stills, np.stack(reframe.sample_stills(d / "source.mp4", meta["duration"],
@@ -177,14 +180,26 @@ def framing_shots(pid, c, meta, setc):
         analysis["gray"] = analysis["gray"] + list(np.load(stills))
         facecam = json.loads(fc.read_text())
         if facecam.get("face"):
-            # a facecam pode mudar de lugar durante a live: refina perto deste corte
-            a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
-            face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
-                                        meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
-            local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
-            box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
-            facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
-                                                                   meta["width"], meta["height"])}
+            # a facecam pode mudar de lugar durante a live: refina perto deste corte.
+            # Guardado por trecho de 5 min: cortes vizinhos reaproveitam (economiza ~20 s cada).
+            bucket = str(int(c["start"] // 300))
+            lc = d / "facecam_local.json"
+            with plock(pid):
+                local_cache = json.loads(lc.read_text()) if lc.exists() else {}
+            if bucket in local_cache:
+                facecam = local_cache[bucket]
+            else:
+                a0, a1 = max(0.0, c["start"] - 90), min(meta["duration"], c["end"] + 90)
+                face = reframe.find_facecam(d / "source.mp4", min(meta["duration"], c["end"] + 30), meta["width"],
+                                            meta["height"], n=6, t0=max(0.0, c["start"] - 30)) or facecam["face"]
+                local = reframe.sample_stills(d / "source.mp4", a1, meta["width"], meta["height"], n=24, t0=a0)
+                box = reframe.facecam_box(local + analysis["gray"][:40], face, meta["width"], meta["height"])
+                facecam = {"face": face, "box": reframe.reconcile_box(box, facecam.get("box"), facecam["face"], face,
+                                                                       meta["width"], meta["height"])}
+                with plock(pid):
+                    local_cache = json.loads(lc.read_text()) if lc.exists() else {}
+                    local_cache[bucket] = facecam
+                    lc.write_text(json.dumps(local_cache))
         shots = reframe.plan(analysis, meta["width"], meta["height"], c.get("layout", "auto"), facecam)
     cache.parent.mkdir(exist_ok=True)
     cache.write_text(json.dumps({"key": key, "shots": shots}))

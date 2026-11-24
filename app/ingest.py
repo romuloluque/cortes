@@ -114,7 +114,8 @@ def extract_audio(pdir: Path):
 def transcribe(pdir: Path, language="pt", on_progress=None):
     """Gera words.json: [{"w": palavra, "s": início, "e": fim}] e segments.json."""
     _stream([config.WHISPER_BIN, "-m", str(config.WHISPER_MODEL), "-f", str(pdir / "audio.wav"),
-             "-l", language, "-ojf", "-of", str(pdir / "whisper"), "-t", "8", "-np", "-pp"],
+             "-l", language, "-ojf", "-of", str(pdir / "whisper"), "-t", "8", "-np", "-pp",
+             "-bs", "1", "-bo", "1"],
             r"progress\s*=\s*(\d+)%", on_progress)
     return parse_whisper(pdir)
 

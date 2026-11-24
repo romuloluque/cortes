@@ -76,7 +76,7 @@ def _punch(out, z, mode, shot):
 
 
 def _decoder(src, t, dur, fps):
-    return subprocess.Popen([config.FFMPEG, "-v", "error", "-ss", f"{t:.3f}", "-i", str(src),
+    return subprocess.Popen([config.FFMPEG, "-v", "error", "-hwaccel", "videotoolbox", "-ss", f"{t:.3f}", "-i", str(src),
                              "-t", f"{dur:.3f}", "-vf", f"fps={fps}", "-f", "rawvideo",
                              "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
 

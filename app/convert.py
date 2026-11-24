@@ -107,7 +107,7 @@ def _run_ffmpeg(cmd, duration, on_progress):
 
 def video_cmd(src: Path, out: Path, info: dict, o: dict):
     ext, vc, ac = VIDEO_FORMATS[o.get("format", "mp4")]
-    cmd = [config.FFMPEG, "-v", "error", "-y", "-i", str(src)]
+    cmd = [config.FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox", "-i", str(src)]
     vf = []
     res = o.get("resolution", "original")
     if res != "original" and info.get("height"):

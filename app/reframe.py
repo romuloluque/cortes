@@ -27,9 +27,9 @@ def _landmarker():
     return vision.FaceLandmarker.create_from_options(opts)
 
 
-def _frames(src, start, dur, w, h):
+def _frames(src, start, dur, w, h, fps=AN_FPS):
     cmd = [config.FFMPEG, "-v", "error", "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{dur:.3f}",
-           "-vf", f"fps={AN_FPS},scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+           "-vf", f"fps={fps},scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     size = w * h * 3
     while True:
@@ -79,15 +79,16 @@ def _tile_faces(lm, big):
     return found
 
 
-def analyze(src, start, end, src_w, src_h):
+def analyze(src, start, end, src_w, src_h, fps=AN_FPS):
     """Amostra o trecho. Devolve {"samples": [{t, cut, faces}], "gray": [quadros p/ achar bordas]}."""
     BW = 960                                     # resolução para recortes e bordas
     bh = int(round(src_h * BW / src_w / 2) * 2)
     h = int(round(src_h * AN_W / src_w / 2) * 2)
     samples, grays, prev, carry, carry_t = [], [], None, [], 0.0
     with _landmarker() as lm, _image_landmarker() as ilm:
-        for i, big in enumerate(_frames(src, start, end - start, BW, bh)):
-            t = i / AN_FPS
+        tile_every = max(1, round(TILE_EVERY * fps / AN_FPS))
+        for i, big in enumerate(_frames(src, start, end - start, BW, bh, fps)):
+            t = i / fps
             rgb = cv2.resize(big, (AN_W, h), interpolation=cv2.INTER_AREA)
             small = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), (64, 36)).astype(np.float32)
             cut = prev is not None and float(np.mean(np.abs(small - prev))) > 22
@@ -96,16 +97,16 @@ def analyze(src, start, end, src_w, src_h):
                                       int(t * 1000))
             faces = _faces_from(res)
             if not faces:
-                if i % TILE_EVERY == 0:
+                if i % tile_every == 0:
                     found = _tile_faces(ilm, big)
                     if found:
                         carry, carry_t = [dict(f, mouth=0.0) for f in found], t
                 if carry and t - carry_t < 4.0:      # facecam não sai do lugar
                     faces = [dict(f, small=True) for f in carry]
-            if i % 8 == 0 and len(grays) < 40:
+            if i % max(1, round(8 * fps / AN_FPS)) == 0 and len(grays) < 40:
                 grays.append(cv2.cvtColor(big, cv2.COLOR_RGB2GRAY))
             samples.append({"t": t, "cut": cut, "faces": faces})
-    return {"samples": samples, "gray": grays}
+    return {"samples": samples, "gray": grays, "fps": fps}
 
 
 def overlay_box_motion(grays, face, src_w, src_h):
@@ -310,10 +311,12 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
     """Converte a análise num plano de shots com caixas em pixels da fonte.
     facecam: {"face": rosto, "box": retângulo} achados no vídeo todo, se houver."""
     samples, grays = analysis["samples"], analysis.get("gray", [])
+    fps = analysis.get("fps", AN_FPS)
     if not samples:
         return []
     people = stable_people(samples)
-    if facecam and facecam.get("face") and layout in ("auto", "game") and (layout == "game" or len(people) < 2):
+    # facecam do projeto já confirmada (find_facecam descarta estúdio): confia nela
+    if facecam and facecam.get("face") and layout in ("auto", "game"):
         # facecam conhecida: usa o layout de jogo, a menos que o trecho seja de câmera aberta (rosto grande)
         big = sum(1 for s in samples if any(f["w"] > 0.12 and not f.get("small") for f in s["faces"]))
         if layout == "game" or big < 0.3 * len(samples):
@@ -335,7 +338,7 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
     # divide em cenas pelas trocas de câmera (mínimo de 0.4 s entre trocas)
     bounds, last = [0], 0
     for i, s in enumerate(samples):
-        if s["cut"] and i - last >= AN_FPS * 0.4:
+        if s["cut"] and i - last >= fps * 0.4:
             bounds.append(i); last = i
     bounds.append(len(samples))
 
@@ -346,7 +349,7 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
         n = len(shot)
         tracks = _tracks(shot)
         t0 = shot[0]["t"]
-        t1 = shot[-1]["t"] + 1 / AN_FPS
+        t1 = shot[-1]["t"] + 1 / fps
         base = {"t0": t0, "t1": t1}
 
         mode = layout
@@ -398,7 +401,7 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
             best = max(ids, key=lambda k: acts[k][i] if i in tracks[k] else -1)
             if best != cur and i in tracks[best] and acts[best][i] > acts[cur][i] * 1.4 + 0.005:
                 since += 1
-                if since >= AN_FPS * 0.9:       # só troca depois de ~1 s falando
+                if since >= fps * 0.9:       # só troca depois de ~1 s falando
                     cur, since = best, 0
             else:
                 since = 0
@@ -422,7 +425,7 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
             for j, i in enumerate(range(s0, s1)):
                 x0 = float(np.clip(sm[j] * src_w - crop_w / 2, 0, src_w - crop_w))
                 keys.append([round(shot[i]["t"] - t0, 3), round(x0, 1)])
-            shots.append({"t0": shot[s0]["t"], "t1": shot[s1 - 1]["t"] + 1 / AN_FPS, "mode": "single",
+            shots.append({"t0": shot[s0]["t"], "t1": shot[s1 - 1]["t"] + 1 / fps, "mode": "single",
                           "crop_w": crop_w, "keys": keys})
     return shots
 
