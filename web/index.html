@@ -372,6 +372,8 @@ async function api(path, opts={}) {
   if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail } catch {} throw new Error(m) }
   return r.json();
 }
+// enquanto a pessoa tem texto selecionado (para copiar), não redesenha a tela
+const selecting = () => { const sel = window.getSelection(); return !!sel && !sel.isCollapsed && String(sel).trim().length > 0 };
 const patchJSON = (path, body) => api(path, {method:"PATCH", body: JSON.stringify(body)});
 const postJSON = (path, body={}) => api(path, {method:"POST", body: JSON.stringify(body)});
 let toastT;
@@ -419,6 +421,7 @@ let opts = Object.assign({count:10, min_s:25, max_s:75, style:"classico", auto_r
 /* ---------- lista lateral ---------- */
 const stepLabel = s => (STEPS.find(x => x[0] === s) || [s, s])[1];
 async function loadList() {
+  if (selecting()) return;
   let ps; try { ps = await api("/api/projects") } catch { return }
   $("#plist").innerHTML = (ps.length ? `<div class="plabel">Projetos</div>` : "") + ps.map(p => {
     const busy = ["fila","processando"].includes(p.status);
@@ -577,7 +580,7 @@ async function loadProject() {
   proj.clips.forEach(c => { if (waiting.has(c.id)) c.waitPreview = true });   // edSync limpa quando a prévia sai
   if (id !== cur) return;
   notifyChanges();
-  if (proj.status === "pronto") renderGallery(); else renderProcessing();
+  if (!selecting()) { if (proj.status === "pronto") renderGallery(); else renderProcessing() }
   if (edClip) edSync();
   const busy = ["fila","processando"].includes(proj.status) || proj.clips.some(c => BUSY.includes(c.status));
   clearTimeout(timer);
@@ -898,6 +901,7 @@ function drawSel() {
 let edPlan = null, planT = null;
 async function loadPlan() {
   if (!edClip) return;
+  if (selecting()) { schedulePlan(); return }
   const id = edClip;
   try { const p = await api(`/api/projects/${proj.id}/clips/${id}/edit-plan`); if (edClip === id) { edPlan = p; drawZooms(); if (edTab === "edit") renderTab() } } catch {}
 }

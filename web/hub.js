@@ -293,6 +293,7 @@ function quick(d, h) { const t = new Date(); t.setDate(t.getDate() + d); t.setHo
 let ptab = "todos";
 async function postsView() {
   if (view !== "hub") return;
+  if (selecting() && $(".plist2")) { timerH = setTimeout(postsView, 3000); return }
   let posts = [];
   try { posts = await api("/api/hub/posts") } catch (e) { toast(e.message) }
   if (view !== "hub") return;
@@ -363,6 +364,7 @@ async function refresh(id) { try { await postJSON(`/api/hub/posts/${id}/refresh`
 let mprof = null;
 async function metricsView() {
   if (view !== "hub/metricas") return;
+  if (selecting() && $("#mx")) { timerH = setTimeout(metricsView, 5000); return }
   mprof = mprof && profile(mprof) ? mprof : (S.default_profile || PROFILES[0]?.username);
   const p = profile(mprof), plats = connected(p).map(([k]) => k);
   const scroll = main().scrollTop;
@@ -392,6 +394,7 @@ async function metricsView() {
 /* ---------------- canais ---------------- */
 async function channelsView() {
   if (view !== "canais") return;
+  if (selecting() && $(".plist2")) { timerH = setTimeout(channelsView, 5000); return }
   const chs = await api("/api/channels");
   if (view !== "canais") return;
   $("#nb-ch").textContent = chs.filter(c => c.enabled).length || "";

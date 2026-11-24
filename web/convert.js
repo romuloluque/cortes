@@ -86,6 +86,7 @@ function render() {
 async function jobs() {
   if (!active) return;
   clearTimeout(timerC);
+  if (selecting() && $("#cvjobs")?.children.length) { timerC = setTimeout(jobs, 2000); return }
   let js = []; try { js = await api("/api/convert") } catch {}
   if (!active || !$("#cvjobs")) return;
   const busy = js.filter(j => ["na fila", "baixando", "convertendo"].includes(j.status));
