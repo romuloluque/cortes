@@ -35,7 +35,7 @@ def _font(name, var, size):
 
 
 def clean(w):
-    w = w.strip()
+    w = re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F\u200D]", "", w).strip()   # a fonte não tem emoji
     w = re.sub(r"^[\"'“”(\[]+|[\"'“”)\],.;:…]+$", "", w)
     return w
 

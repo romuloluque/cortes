@@ -229,6 +229,49 @@ def clip_words(pid: str, cid: str, pad: float = 0):
     return out
 
 
+@app.get("/api/projects/{pid}/clips/{cid}/edit-plan")
+def clip_edit_plan(pid: str, cid: str):
+    """Prévia do que a edição vai fazer (gancho, pausas, zooms, duração final) — sem renderizar."""
+    _clip(_get(pid), cid)
+    return pipeline.edit_summary(pid, cid)
+
+
+@app.get("/api/activity")
+def activity():
+    """Tudo que está rodando agora, num lugar só."""
+    items = []
+    for pj in config.DATA.glob("*/project.json"):
+        try:
+            p = json.loads(pj.read_text())
+        except Exception:
+            continue
+        if p.get("status") in ("fila", "processando"):
+            items.append({"kind": "projeto", "title": p["title"], "step": p.get("step") or "na fila",
+                          "progress": p.get("progress", 0), "link": f"#{p['id']}"})
+        for c in p.get("clips", []):
+            if c.get("status") in ("na fila", "analisando", "renderizando"):
+                items.append({"kind": "render", "title": c["title"], "step": c["status"],
+                              "progress": c.get("progress", 0) if c["status"] == "renderizando" else 0,
+                              "link": f"#{p['id']}/{c['id']}", "sub": p["title"]})
+    try:
+        from . import convert as _cv
+        for j in _cv.load():
+            if j["status"] in ("na fila", "baixando", "convertendo"):
+                items.append({"kind": "conversão", "title": j.get("name") or "arquivo", "step": j["status"],
+                              "progress": j.get("progress", 0), "link": "#conversor"})
+    except Exception:
+        pass
+    try:
+        from . import hub as _hub
+        for x in _hub.load_posts():
+            if x["status"] in ("na fila", "enviando", "publicando"):
+                items.append({"kind": "post", "title": x.get("title") or "post", "step": x["status"],
+                              "progress": 0, "link": "#hub"})
+    except Exception:
+        pass
+    return items
+
+
 @app.patch("/api/projects/{pid}/clips/{cid}")
 def edit_clip(pid: str, cid: str, body: dict):
     with pipeline.LOCK:

@@ -206,6 +206,50 @@ def framing_shots(pid, c, meta, setc):
     return shots
 
 
+def edit_plan(pid, c, words=None, game=None):
+    """O que a edição automática vai fazer neste corte: gancho, pausas cortadas e zooms.
+    Usado no render e para mostrar na linha do tempo antes de renderizar."""
+    d = pdir(pid)
+    if words is None:
+        words = json.loads((d / "words.json").read_text())
+    if game is None:                     # sem render ainda: usa o último layout ou a facecam do projeto
+        fc = d / "facecam.json"
+        game = "game" in (c.get("modes") or []) or (c.get("layout") == "game") or (
+            not c.get("modes") and fc.exists() and bool(json.loads(fc.read_text()).get("face")))
+    dur = c["end"] - c["start"]
+    cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
+    zooms = []
+    if c.get("zoom", True):
+        peaks = zoom.audio_peaks(d / "audio.wav", c["start"], c["end"], cwords) if (d / "audio.wav").exists() else []
+        zooms = zoom.plan(dur, cwords, c.get("zoom_words", []), peaks)
+    # gancho: a frase mais forte repetida no começo (se não for já o começo)
+    hook = None
+    if c.get("hook_on", True) and c.get("hook_words"):
+        i0, i1 = c["hook_words"]
+        hw = [w for w in cwords if i0 <= w["i"] <= i1]
+        if hw and hw[0]["s"] > 3.0 and 0.8 <= hw[-1]["e"] - hw[0]["s"] <= 5.0:
+            hook = (hw[0]["s"], hw[-1]["e"])
+    # pausas: em gameplay a ação do jogo também é conteúdo, então só corta silêncios longos
+    segs = edit.build(cwords, dur, cut_pauses=c.get("cut_pauses", True), gap=1.2 if game else 0.45, hook=hook)
+    return cwords, zooms, hook, segs
+
+
+def edit_summary(pid, cid):
+    p = load(pid)
+    c = next(x for x in p["clips"] if x["id"] == cid)
+    _, zooms, hook, segs = edit_plan(pid, c)
+    body = [(a, b) for a, b, k in segs if k == "main"]
+    cut = [(round(c["start"] + x[1], 2), round(c["start"] + y[0], 2)) for x, y in zip(body, body[1:])]
+    if body and body[0][0] > 0.05:
+        cut.insert(0, (round(c["start"], 2), round(c["start"] + body[0][0], 2)))
+    if body and c["end"] - c["start"] - body[-1][1] > 0.05:
+        cut.append((round(c["start"] + body[-1][1], 2), round(c["end"], 2)))
+    return {"hook": hook and [round(c["start"] + hook[0], 2), round(c["start"] + hook[1], 2)],
+            "cuts": cut, "removed": round(sum(b - a for a, b in cut), 1),
+            "zooms": [round(c["start"] + z, 2) for z in zooms],
+            "final": round(edit.out_duration(segs, 30), 1), "original": round(c["end"] - c["start"], 1)}
+
+
 def render_clip(pid, cid, on_progress=None, preview=False):
     p = load(pid)
     d = pdir(pid)
@@ -230,21 +274,7 @@ def render_clip(pid, cid, on_progress=None, preview=False):
         setc(status="renderizando", progress=0, modes=sorted({x["mode"] for x in shots}),
              framing={"cam": game["cam"], "screen": game["screen"]} if game else None)
         dur = c["end"] - c["start"]
-        cwords = clip_words(words, c["start"], c["end"], c.get("fixes"))
-        zooms = []
-        if c.get("zoom", True):
-            peaks = zoom.audio_peaks(d / "audio.wav", c["start"], c["end"], cwords) if (d / "audio.wav").exists() else []
-            zooms = zoom.plan(dur, cwords, c.get("zoom_words", []), peaks)
-        # gancho: a frase mais forte repetida no começo (se não for já o começo)
-        hook = None
-        if c.get("hook_on", True) and c.get("hook_words"):
-            i0, i1 = c["hook_words"]
-            hw = [w for w in cwords if i0 <= w["i"] <= i1]
-            if hw and hw[0]["s"] > 3.0 and 0.8 <= hw[-1]["e"] - hw[0]["s"] <= 5.0:
-                hook = (hw[0]["s"], hw[-1]["e"])
-        # pausas: em gameplay a ação do jogo também é conteúdo, então só corta silêncios longos
-        gap = 1.2 if game else 0.45
-        segs = edit.build(cwords, dur, cut_pauses=c.get("cut_pauses", True), gap=gap, hook=hook)
+        cwords, zooms, hook, segs = edit_plan(pid, c, words, game=bool(game))
         last = [0.0]
 
         def prog(x):

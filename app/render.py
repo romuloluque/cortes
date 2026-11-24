@@ -221,7 +221,9 @@ def _title(frame, text, t):
     from .captions import _font
     if text not in _title_cache:
         font = _font("Montserrat.ttf", "ExtraBold", 58)
-        words, lines, cur = text.split(), [], ""
+        import re as _re
+        clean_text = _re.sub(r"[\U00010000-\U0010FFFF\u2600-\u27BF\uFE0F\u200D]", "", text).strip()
+        words, lines, cur = clean_text.split(), [], ""
         for w in words:
             if font.getlength((cur + " " + w).strip()) > 900:
                 lines.append(cur); cur = w
