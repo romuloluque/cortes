@@ -260,6 +260,25 @@ def facecam_box(grays, face, src_w, src_h):
     return cam
 
 
+def stable_people(samples, min_share=0.25):
+    """Grupos de rostos (por posição) presentes em boa parte do trecho. 1 grupo = facecam; 2+ = pessoas no estúdio."""
+    groups = {}
+    for i, s in enumerate(samples):
+        for f in s["faces"]:
+            groups.setdefault((round(f["cx"] / 0.08), round(f["cy"] / 0.12)), set()).add(i)
+    keys = sorted(groups, key=lambda k: -len(groups[k]))
+    merged = []
+    for k in keys:                                   # junta células vizinhas (mesma pessoa)
+        if any(abs(k[0] - m[0]) <= 1 and abs(k[1] - m[1]) <= 1 for m, _ in merged):
+            for j, (m, ids) in enumerate(merged):
+                if abs(k[0] - m[0]) <= 1 and abs(k[1] - m[1]) <= 1:
+                    merged[j] = (m, ids | groups[k]); break
+        else:
+            merged.append((k, set(groups[k])))
+    n = max(1, len(samples))
+    return [(k, ids) for k, ids in merged if len(ids) >= min_share * n]
+
+
 def _game_shot(samples, grays, src_w, src_h, faces, cam=None):
     """Facecam em cima (proporção da própria facecam), jogo embaixo."""
     face = {k: float(np.median([f[k] for f in faces])) for k in ("cx", "cy", "w", "h")}
@@ -293,13 +312,14 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
     samples, grays = analysis["samples"], analysis.get("gray", [])
     if not samples:
         return []
-    if facecam and facecam.get("face") and layout in ("auto", "game"):
+    people = stable_people(samples)
+    if facecam and facecam.get("face") and layout in ("auto", "game") and (layout == "game" or len(people) < 2):
         # facecam conhecida: usa o layout de jogo, a menos que o trecho seja de câmera aberta (rosto grande)
         big = sum(1 for s in samples if any(f["w"] > 0.12 and not f.get("small") for f in s["faces"]))
         if layout == "game" or big < 0.3 * len(samples):
             return [_game_shot(samples, grays, src_w, src_h, [facecam["face"]], facecam.get("box"))]
     small = [f for s in samples for f in s["faces"] if f.get("small")]
-    if layout == "game" or (layout == "auto" and len(small) > 0.35 * len(samples)):
+    if layout == "game" or (layout == "auto" and len(small) > 0.35 * len(samples) and len(people) < 2):
         faces = small or [f for s in samples for f in s["faces"]]
         # o rosto que mais aparece no mesmo lugar é a facecam (descarta personagens do jogo)
         groups = {}
@@ -330,7 +350,12 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
         base = {"t0": t0, "t1": t1}
 
         mode = layout
-        if layout == "auto":
+        tiny = tracks and all(all(f.get("small") for f in t.values()) for t in tracks.values())
+        if layout == "auto" and tiny:
+            # plano aberto (rostos só achados nos recortes, sem boca para saber quem fala)
+            far = len(tracks) >= 2 and (lambda xs: xs[-1] - xs[0])(sorted(np.median([f["cx"] for f in t.values()]) for t in tracks.values())) * src_w > crop_w * 0.75
+            mode = "split" if len(tracks) == 2 and far else ("fit" if len(tracks) >= 3 else "single")
+        elif layout == "auto":
             if not tracks:
                 mode = "fit"
             else:
@@ -356,7 +381,7 @@ def plan(analysis, src_w, src_h, layout="auto", facecam=None):
                 fs = list(tracks[k].values())
                 cx, cy = np.median([f["cx"] for f in fs]), np.median([f["cy"] for f in fs])
                 fh = np.median([f["h"] for f in fs])
-                bh = min(src_h, fh * src_h * 3.2)          # rosto ocupa ~1/3 do painel
+                bh = min(src_h, max(fh * 3.2, 0.5) * src_h)   # rosto ocupa ~1/3 do painel (mín. meia altura)
                 bw = bh * (1080 / 960)
                 bw, bh = min(bw, src_w), min(bh, src_w * 960 / 1080)
                 x = np.clip(cx * src_w - bw / 2, 0, src_w - bw)
@@ -454,6 +479,9 @@ def find_facecam(src, duration, src_w, src_h, n=16, t0=0.0):
     face = {k: float(np.median([f[k] for f in faces])) for k in ("cx", "cy", "w", "h")}
     if frames_with < 0.4 * len(found) or face["w"] > 0.14:
         return None                                   # não é uma facecam fixa e pequena
+    fixed = stable_people([{"faces": fs} for fs in found], min_share=0.4)
+    if len(fixed) >= 2:
+        return None                                   # 2+ pessoas paradas no lugar: é estúdio, não facecam
     return face
 
 
