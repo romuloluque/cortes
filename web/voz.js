@@ -1,0 +1,159 @@
+/* Narração por IA (Qwen3-TTS no Mac): vozes criadas por descrição ou clonadas, texto → áudio. Usa utilitários do index.html. */
+(() => {
+const css = document.createElement("style");
+css.textContent = `
+.vz{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px;align-items:start}
+.vz textarea.big{width:100%;min-height:230px;font-size:16px;line-height:1.55;resize:vertical}
+.vz .bar2{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.vlist{display:flex;flex-direction:column;gap:8px}
+.vcard{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:10px 12px;border:1.5px solid var(--border);border-radius:var(--r-md);background:var(--surface-1);cursor:pointer}
+.vcard.on{border-color:var(--accent);background:var(--accent-softer)}
+.vcard .av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--surface-3);font-weight:800;font-size:13px}
+.vcard .n{font-weight:650;font-size:14px}.vcard .d{font-size:12px;color:var(--text-subtle);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.njob{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:12px 14px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-1)}
+.njob .t{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.njob .m{font-size:12.5px;color:var(--text-muted);display:flex;gap:10px;flex-wrap:wrap;margin-top:3px}
+.njob audio{width:100%;height:34px;margin-top:8px}
+.pbar{height:5px;border-radius:9px;background:var(--surface-3);overflow:hidden;margin-top:8px}.pbar i{display:block;height:100%;background:var(--accent);transition:width .4s}
+.presets{display:flex;flex-wrap:wrap;gap:6px}
+@media (max-width:1050px){.vz{grid-template-columns:1fr}}`;
+document.head.appendChild(css);
+
+let active = false, timer = null, V = {voices: [], presets: [], installed: true}, J = [];
+let O = Object.assign({voice: null, speed: 1, text: ""}, store.get("voz", {}));
+const saveO = () => store.set("voz", O);
+const initials = n => (n || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+const secs = t => (t || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean).length / 2.6;   // ~2,6 palavras por segundo
+
+function leave() { active = false; clearTimeout(timer) }
+async function route() {
+  active = true; document.title = "Narração · Cortes";
+  $("#main").innerHTML = `<div class="wrap"><div class="hint">Carregando…</div></div>`;
+  await load(); render(); poll();
+}
+async function load() {
+  try { V = await api("/api/voz/voices") } catch {}
+  try { J = await api("/api/voz/jobs") } catch {}
+  if (!V.voices.find(v => v.id === O.voice && v.status === "pronta")) O.voice = (V.voices.find(v => v.status === "pronta") || {}).id || null;
+}
+function voiceCard(v) {
+  const st = v.status || "pronta";
+  return `<div class="vcard ${O.voice === v.id ? "on" : ""}" onclick="Voz.pick('${v.id}')">
+    <div class="av">${esc(initials(v.name))}</div>
+    <div style="min-width:0"><div class="n">${esc(v.name)} <span class="hint">· ${v.kind === "clonada" ? "clonada" : "criada"}</span></div>
+      <div class="d">${st === "criando" ? "criando a voz… (1–3 min)" : st === "erro" ? `<span style="color:var(--danger)">erro: ${esc(v.error || "")}</span>` : esc(v.instruct || v.ref_text || "")}</div></div>
+    <div style="display:flex;gap:2px">${st === "pronta" ? `<button class="btn sm icon ghost" title="Ouvir amostra" onclick="event.stopPropagation();Voz.listen('${v.id}')">▶</button>` : ""}
+      <button class="btn sm icon ghost" title="Renomear" onclick="event.stopPropagation();Voz.rename('${v.id}')">✎</button>
+      <button class="btn sm icon ghost" title="Apagar voz" onclick="event.stopPropagation();Voz.delVoice('${v.id}')">${I.trash}</button></div></div>`;
+}
+function jobRow(j) {
+  const run = ["na fila", "gerando", "finalizando"].includes(j.status);
+  const v = V.voices.find(x => x.id === j.voice);
+  const acc = j.accuracy != null ? (j.accuracy >= 0.93 ? `<span style="color:var(--success)">✓ conferido (${Math.round(j.accuracy * 100)}%)</span>` : `<span style="color:var(--warning, var(--orange))">⚠ revise: a fala bateu ${Math.round(j.accuracy * 100)}% com o texto</span>`) : "";
+  return `<div class="njob"><div style="min-width:0"><div class="t">${esc(j.title)}</div>
+    <div class="m"><span>${esc(v ? v.name : "voz apagada")}</span>${j.duration ? `<span>${dur(j.duration)}</span>` : ""}<span>${ago(j.created)}</span>
+      ${run ? `<b style="color:var(--accent-text)">${j.status} ${Math.round((j.progress || 0) * 100)}%</b>` : ""}${acc}
+      ${j.status === "erro" ? `<span style="color:var(--danger)">${esc(j.error || "erro")}</span>` : ""}</div>
+    ${run ? `<div class="pbar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>` : ""}
+    ${j.file ? `<audio controls preload="none" src="/voz-files/${j.file}"></audio>` : ""}</div>
+    <div style="display:flex;flex-direction:column;gap:6px">${j.file ? `<a class="btn sm" href="/voz-files/${j.file}?dl=1">${I.dl}Baixar</a>
+      <button class="btn sm pri" onclick="Voz.toEditor('${j.id}')">${I.film}Usar no editor</button>` : ""}
+      <button class="btn sm ghost" onclick="Voz.reuse('${j.id}')" title="Copiar o texto para a caixa">${I.redo}Refazer</button>
+      <button class="btn sm ghost" onclick="Voz.delJob('${j.id}')">${I.trash}</button></div></div>`;
+}
+function render() {
+  if (!active) return;
+  const ready = V.voices.filter(v => (v.status || "pronta") === "pronta");
+  const s = secs(O.text);
+  $("#main").innerHTML = `<div class="wrap">
+    <div style="margin-bottom:18px"><span class="overline">Narração por IA · no seu Mac, sem limite</span>
+      <h1 style="margin:6px 0 4px">Texto vira voz</h1>
+      <p class="hint" style="font-size:14px">Crie vozes descrevendo como devem soar, ou clone a sua. Tudo roda no Mac: sem créditos, sem limite, e pode monetizar (modelo Qwen3-TTS, licença Apache 2.0).</p></div>
+    ${V.installed ? "" : `<div class="surface" style="padding:14px;margin-bottom:16px;border-color:var(--danger-border)">A voz por IA não está instalada. No Terminal, rode <code>cd ~/cortes && ./setup.sh</code>.</div>`}
+    <div class="vz"><div style="display:flex;flex-direction:column;gap:14px">
+      <section class="surface" style="padding:16px">
+        <textarea class="big" id="vztext" placeholder="Escreva ou cole o roteiro aqui.&#10;&#10;Dica: pontuação manda no ritmo. Vírgula = pausa curta, ponto = pausa, linha em branco = pausa longa. Escreva números por extenso quando quiser controlar a leitura.">${esc(O.text)}</textarea>
+        <div class="bar2" style="margin-top:10px">
+          <span class="hint" id="vzcount">${O.text.length} letras · ~${dur(s)} de áudio · gera em ~${eta(s * 3 + 20)}</span>
+          <span style="flex:1"></span>
+          <label class="hint" style="display:flex;gap:6px;align-items:center">Velocidade <select id="vzspeed" onchange="Voz.set('speed',+this.value)">${[0.85, 0.9, 1, 1.1, 1.2, 1.3].map(x => `<option value="${x}" ${O.speed == x ? "selected" : ""}>${x}×</option>`).join("")}</select></label>
+          <button class="btn pri" onclick="Voz.go()" ${ready.length ? "" : "disabled"}>${I.spark}Gerar narração</button></div>
+        ${ready.length ? "" : `<div class="hint" style="margin-top:8px">Crie uma voz ao lado primeiro (leva 1–3 minutos, uma vez só).</div>`}
+      </section>
+      <div><h3 style="margin:6px 0 10px">Narrações</h3><div style="display:flex;flex-direction:column;gap:8px" id="vzjobs">${J.map(jobRow).join("") || `<div class="hint">Nenhuma narração ainda.</div>`}</div></div>
+    </div>
+    <aside style="display:flex;flex-direction:column;gap:14px">
+      <section class="surface" style="padding:14px"><div style="display:flex;align-items:center;margin-bottom:10px"><h3 style="margin:0">Vozes</h3></div>
+        <div class="vlist" id="vzvoices">${V.voices.map(voiceCard).join("") || `<div class="hint">Nenhuma voz ainda.</div>`}</div></section>
+      <section class="surface" style="padding:14px"><h4 style="margin:0 0 8px">Criar voz por descrição</h4>
+        <div class="presets" style="margin-bottom:8px">${V.presets.map((p, i) => `<span class="chip" onclick="Voz.preset(${i})">${esc(p.name)}</span>`).join("")}</div>
+        <label class="field">Nome<input id="vdname" placeholder="ex: Narrador do canal"></label>
+        <label class="field" style="margin-top:8px">Como a voz deve soar<textarea id="vdins" rows="3" placeholder="gênero, idade, tom, ritmo, sotaque, emoção…"></textarea></label>
+        <button class="btn block" style="margin-top:10px" onclick="Voz.design()">${I.spark}Criar voz</button></section>
+      <section class="surface" style="padding:14px"><h4 style="margin:0 0 4px">Clonar uma voz</h4>
+        <div class="hint" style="margin-bottom:8px">Envie de 10 s a 1 min de áudio ou vídeo com a pessoa falando sozinha, sem música. O app escolhe o melhor trecho.</div>
+        <label class="field">Nome<input id="vcname" placeholder="ex: Minha voz"></label>
+        <input type="file" id="vcfile" accept="audio/*,video/*" style="margin-top:8px">
+        <label class="switch" style="margin-top:10px;font-size:13px"><input type="checkbox" id="vcok"><i></i>A voz é minha, ou tenho autorização da pessoa</label>
+        <button class="btn block" style="margin-top:10px" onclick="Voz.clone(this)">${I.upload}Clonar</button></section>
+    </aside></div></div>`;
+  const ta = $("#vztext");
+  ta.oninput = () => { O.text = ta.value; saveO(); const s2 = secs(O.text); $("#vzcount").textContent = `${O.text.length} letras · ~${dur(s2)} de áudio · gera em ~${eta(s2 * 3 + 20)}` };
+}
+async function poll() {
+  clearTimeout(timer);
+  if (!active) return;
+  const busy = J.some(j => ["na fila", "gerando", "finalizando"].includes(j.status)) || V.voices.some(v => v.status === "criando");
+  if (busy) {
+    const before = JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => v.status)]);
+    await load();
+    if (JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => v.status)]) !== before && !selecting()) {
+      $("#vzjobs") && ($("#vzjobs").innerHTML = J.map(jobRow).join(""));
+      $("#vzvoices") && ($("#vzvoices").innerHTML = V.voices.map(voiceCard).join(""));
+      if (V.voices.some(v => v.status === "pronta") && $(".vz .btn.pri[disabled]")) render();
+    }
+  }
+  timer = setTimeout(poll, busy ? 1500 : 4000);
+}
+let player;
+window.Voz = {route, leave,
+  set(k, v) { O[k] = v; saveO() },
+  pick(id) { const v = V.voices.find(x => x.id === id); if (v && (v.status || "pronta") === "pronta") { O.voice = id; saveO(); $("#vzvoices").innerHTML = V.voices.map(voiceCard).join("") } },
+  listen(id) { player?.pause(); player = new Audio(`/api/voz/voices/${id}/ref.wav`); player.play() },
+  preset(i) { const p = V.presets[i]; $("#vdname").value = p.name; $("#vdins").value = p.instruct },
+  async design() {
+    const name = $("#vdname").value.trim(), ins = $("#vdins").value.trim();
+    if (ins.length < 8) return toast("Descreva como a voz deve soar");
+    try { await postJSON("/api/voz/voices/design", {name, instruct: ins}); toast("Criando a voz… leva de 1 a 3 minutos"); await load(); render(); poll() } catch (e) { toast(e.message) }
+  },
+  async clone(btn) {
+    const f = $("#vcfile").files[0];
+    if (!f) return toast("Escolha um arquivo de áudio ou vídeo");
+    if (!$("#vcok").checked) return toast("Confirme que a voz é sua ou que você tem autorização");
+    const fd = new FormData(); fd.append("file", f); fd.append("name", $("#vcname").value.trim() || "Minha voz"); fd.append("consent", "1");
+    btn.disabled = true; btn.textContent = "Analisando o áudio…";
+    try { const v = await api("/api/voz/voices/clone", {method: "POST", body: fd}); O.voice = v.id; saveO(); toast("Voz clonada"); await load(); render() }
+    catch (e) { toast(e.message); btn.disabled = false; btn.innerHTML = `${I.upload}Clonar` }
+  },
+  async rename(id) {
+    const v = V.voices.find(x => x.id === id); const n = prompt("Nome da voz", v?.name || ""); if (!n) return;
+    await patchJSON(`/api/voz/voices/${id}`, {name: n}); await load(); render();
+  },
+  async delVoice(id) { if (!confirm("Apagar essa voz? As narrações já feitas continuam.")) return; await api(`/api/voz/voices/${id}`, {method: "DELETE"}); await load(); render() },
+  async go() {
+    const text = $("#vztext").value.trim();
+    if (!text) return toast("Escreva o texto");
+    if (!O.voice) return toast("Escolha uma voz");
+    try { await postJSON("/api/voz/jobs", {text, voice: O.voice, speed: O.speed}); toast("Gerando a narração…"); await load(); render(); poll() } catch (e) { toast(e.message) }
+  },
+  reuse(id) { const j = J.find(x => x.id === id); if (!j) return; O.text = j.text; O.voice = j.voice; saveO(); render(); $("#vztext").focus() },
+  async delJob(id) { await api(`/api/voz/jobs/${id}`, {method: "DELETE"}); await load(); render() },
+  async toEditor(id) {
+    try {
+      const m = await postJSON("/api/studio/media/import", {from: "voz", job: id});
+      const p = await postJSON("/api/studio/projects", {name: "Narração " + new Date().toLocaleDateString("pt-BR"), ratio: "9:16", add: [m.id]});
+      location.hash = "estudio/" + p.id;
+    } catch (e) { toast(e.message) }
+  },
+};
+})();

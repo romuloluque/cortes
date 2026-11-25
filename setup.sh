@@ -14,6 +14,12 @@ echo "→ Criando ambiente Python…"
 .venv/bin/pip install -q --upgrade pip
 .venv/bin/pip install -q -r requirements.txt
 
+echo "→ Instalando a narração por IA (Qwen3-TTS no Mac)…"
+/opt/homebrew/bin/python3.12 -m venv .venv-voz
+.venv-voz/bin/pip install -q --upgrade pip
+.venv-voz/bin/pip install -q -r requirements-voz.txt
+echo "  (os modelos de voz, ~2 GB, baixam sozinhos no primeiro uso)"
+
 echo "→ Baixando modelos (~580 MB)…"
 mkdir -p models data/projects
 [[ -f models/ggml-large-v3-turbo-q5_0.bin ]] || curl -L --progress-bar -o models/ggml-large-v3-turbo-q5_0.bin \

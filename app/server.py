@@ -590,6 +590,16 @@ def hub_videos():
                             "thumb": f"/api/projects/{p['id']}/clips/{c['id']}/thumb.jpg?v={c['file']}",
                             "origin": p.get("origin") or {}, "stale": bool(c.get("stale")),
                             "monetizable": config.MONET_MIN <= (c.get("out_duration") or (c["end"] - c["start"])) <= 180})
+    from . import studio as _st
+    for sp in _st.projects():                     # vídeos exportados do Editor
+        for x in sp.get("exports") or []:
+            if (_st.PROJ / sp["id"] / "exports" / x["file"]).exists():
+                out.append({"project": "studio:" + sp["id"], "project_title": "Editor · " + sp["name"], "clip": x["file"],
+                            "title": sp["name"], "caption": "", "hook": "", "score": None, "duration": x["duration"],
+                            "url": f"/studio-exports/{sp['id']}/{x['file']}", "rendered_at": x["at"],
+                            "thumb": f"/api/studio/projects/{sp['id']}/exports/{x['file']}/thumb.jpg",
+                            "origin": _st.origin(sp), "stale": False,
+                            "monetizable": config.MONET_MIN <= x["duration"] <= 180})
     return sorted(out, key=lambda v: (not v["monetizable"], -v["rendered_at"]))
 
 
@@ -626,6 +636,18 @@ async def hub_new_post(data: str = Form(...), video: UploadFile | None = File(No
         with dst.open("wb") as f:
             shutil.copyfileobj(video.file, f, 1024 * 1024)
         d["video"] = str(dst)
+    elif str(src.get("project", "")).startswith("studio:") and src.get("clip"):
+        from . import studio as _st
+        sp = _sget(_st.project, src["project"][7:])
+        f = _st.PROJ / sp["id"] / "exports" / Path(src["clip"]).name
+        if not f.exists():
+            raise HTTPException(400, "essa exportação não existe mais")
+        origin = _st.origin(sp)
+        if origin.get("rights") not in ("proprio", "autorizado"):
+            raise HTTPException(400, "o projeto usa material de origem não definida: defina a origem nos projetos de cortes usados")
+        d["video"], d["origin"] = str(f), origin
+        d["source"] = {"studio": sp["id"], "file": f.name, "title": sp["name"]}
+        d["thumb"] = f"/api/studio/projects/{sp['id']}/exports/{f.name}/thumb.jpg"
     elif src.get("project") and src.get("clip"):
         p = _get(src["project"])
         c = _clip(p, src["clip"])
@@ -866,6 +888,283 @@ def convert_file(jid: str, name: str, dl: int = 0):
     if not f.exists():
         raise HTTPException(404)
     return FileResponse(f, filename=f.name if dl else None)
+
+
+# ===================== Estúdio (editor) e Voz (narração por IA) =====================
+from . import studio, voz  # noqa: E402
+
+voz.start()
+studio.start()
+
+
+def _studio_js_route(name):
+    return FileResponse(config.WEB / name, media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/studio.js")
+def studio_js():
+    return _studio_js_route("studio.js")
+
+
+@app.get("/voz.js")
+def voz_js():
+    return _studio_js_route("voz.js")
+
+
+def _sget(fn, *a):
+    try:
+        return fn(*a)
+    except KeyError:
+        raise HTTPException(404, "não encontrado")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+# --- voz ---
+@app.get("/api/voz/voices")
+def voz_voices():
+    return {"voices": voz.voices(), "presets": voz.PRESETS, "installed": voz.PY.exists()}
+
+
+@app.post("/api/voz/voices/design")
+def voz_design(body: dict):
+    return _sget(voz.create_designed, body.get("name"), body.get("instruct"), body.get("sample"))
+
+
+@app.post("/api/voz/voices/clone")
+async def voz_clone(name: str = Form(""), consent: str = Form(""), file: UploadFile = File(...)):
+    tmp = voz.DIR / f"up-{int(time.time() * 1000)}{Path(file.filename or 'a.wav').suffix[:6]}"
+    with tmp.open("wb") as f:
+        shutil.copyfileobj(file.file, f, 1024 * 1024)
+    try:
+        return await _to_thread(voz.create_cloned, name, tmp, consent in ("1", "true", "sim"))
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+async def _to_thread(fn, *a):
+    import asyncio
+    try:
+        return await asyncio.to_thread(fn, *a)
+    except KeyError:
+        raise HTTPException(404, "não encontrado")
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.patch("/api/voz/voices/{vid}")
+def voz_edit_voice(vid: str, body: dict):
+    return _sget(voz.update_voice, vid, body)
+
+
+@app.delete("/api/voz/voices/{vid}")
+def voz_del_voice(vid: str):
+    _sget(voz.delete_voice, vid)
+    return {"ok": True}
+
+
+@app.get("/api/voz/voices/{vid}/ref.wav")
+def voz_ref(vid: str):
+    _sget(voz.voice, vid)
+    return FileResponse(voz.VOICES / vid / "ref.wav")
+
+
+@app.get("/api/voz/jobs")
+def voz_jobs():
+    return list(reversed(voz.jobs()))
+
+
+@app.post("/api/voz/jobs")
+def voz_speak(body: dict):
+    return _sget(voz.speak, body.get("text"), body.get("voice"), body.get("speed", 1), body.get("title"), body.get("project"))
+
+
+@app.delete("/api/voz/jobs/{jid}")
+def voz_del_job(jid: str):
+    voz.delete_job(jid)
+    return {"ok": True}
+
+
+@app.get("/voz-files/{name}")
+def voz_file(name: str, dl: int = 0):
+    f = voz.OUT / Path(name).name
+    if not f.exists() or f.suffix != ".wav":
+        raise HTTPException(404)
+    return FileResponse(f, filename=f.name if dl else None)
+
+
+# --- estúdio: mídia ---
+@app.get("/api/studio/media")
+def st_media():
+    return [{k: v for k, v in m.items() if k != "words"} | {"words_n": len(m.get("words") or [])} for m in studio.media_list()]
+
+
+@app.get("/api/studio/media/{mid}")
+def st_media_one(mid: str):
+    return _sget(studio.media, mid)
+
+
+@app.post("/api/studio/media")
+async def st_upload(files: list[UploadFile] = File(...)):
+    out = []
+    for up in files:
+        tmp = studio.DIR / f"up-{uuid4hex()}{Path(up.filename or 'x').suffix.lower()[:6]}"
+        with tmp.open("wb") as f:
+            shutil.copyfileobj(up.file, f, 1024 * 1024)
+        try:
+            out.append(await _to_thread(studio.add_media, tmp, up.filename or tmp.name, True, {"rights": "proprio"}))
+        finally:
+            tmp.unlink(missing_ok=True)
+    return out
+
+
+def uuid4hex():
+    import uuid
+    return uuid.uuid4().hex[:10]
+
+
+@app.post("/api/studio/media/import")
+def st_import(body: dict):
+    """Traz para a biblioteca: um corte renderizado, uma narração ou um efeito sonoro gerado."""
+    kind = body.get("from")
+    if kind == "corte":
+        p = _get(body.get("project", ""))
+        c = _clip(p, body.get("clip", ""))
+        if not c.get("file"):
+            raise HTTPException(400, "esse corte ainda não foi renderizado")
+        f = config.DATA / p["id"] / "renders" / c["file"]
+        return _sget(studio.add_media, f, c.get("title") or c["file"], False, p.get("origin") or {})
+    if kind == "voz":
+        j = voz.job(body.get("job", ""))
+        if not j or j.get("status") != "pronto":
+            raise HTTPException(400, "essa narração ainda não está pronta")
+        return _sget(studio.add_media, voz.OUT / j["file"], "Narração: " + (j.get("title") or "")[:50], False,
+                     {"rights": "proprio"}, voz.words_of(j["id"]))
+    if kind == "sfx":
+        from . import sfx as _sfx
+        import wave
+        name = body.get("name", "whoosh")
+        tmp = studio.DIR / f"sfx-{name}-{uuid4hex()}.wav"
+        try:
+            a = _sfx.get(name)[0]
+        except KeyError:
+            raise HTTPException(400, "efeito desconhecido")
+        a = (np.clip(a, -1, 1) * 32767).astype(np.int16)
+        with wave.open(str(tmp), "wb") as w:
+            w.setnchannels(a.shape[1] if a.ndim > 1 else 1); w.setsampwidth(2); w.setframerate(_sfx.SR)
+            w.writeframes(a.tobytes())
+        return _sget(studio.add_media, tmp, {"whoosh": "Whoosh", "swish": "Swish", "pop": "Pop", "boom": "Impacto", "ding": "Ding"}.get(name, name), True, {"rights": "proprio"})
+    raise HTTPException(400, "origem desconhecida")
+
+
+@app.delete("/api/studio/media/{mid}")
+def st_media_del(mid: str):
+    studio.delete_media(mid)
+    return {"ok": True}
+
+
+@app.post("/api/studio/media/{mid}/transcribe")
+def st_media_tx(mid: str):
+    m = _sget(studio.media, mid)
+    if not m.get("has_audio"):
+        raise HTTPException(400, "essa mídia não tem áudio")
+    studio._tx_q.append(mid); studio._tx_ev.set()
+    studio.media_update(mid, tx="na fila")
+    return {"ok": True}
+
+
+@app.get("/studio-media/{name}")
+def st_media_file(name: str):
+    f = studio.MEDIA / Path(name).name
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
+
+
+# --- estúdio: projetos ---
+@app.get("/api/studio/projects")
+def st_projects():
+    return [{k: p.get(k) for k in ("id", "name", "updated", "format", "render", "exports")} |
+            {"duration": studio.duration(p), "n": len(p.get("items", []))} for p in studio.projects()]
+
+
+@app.post("/api/studio/projects")
+def st_new(body: dict):
+    p = studio.new_project(body.get("name") or "Projeto sem nome", body.get("ratio") or "9:16")
+    for x in body.get("add") or []:            # começar já com mídias (ex.: um corte)
+        m = _sget(studio.media, x)
+        t = "t_v1" if m["kind"] in ("video", "image") else "t_voz"
+        start = max([i["start"] + studio.item_len(i) for i in p["items"] if i["track"] == t] or [0])
+        it = {"id": "i_" + uuid4hex(), "track": t, "type": m["kind"], "media": m["id"], "start": start,
+              "in": 0, "out": m.get("duration") or 5, "speed": 1, "volume": 1, "x": 0, "y": 0, "scale": 1, "fit": "cover"}
+        if m["kind"] == "image":
+            it["dur"] = 5
+        p["items"].append(it)
+    studio.save_project(p)
+    return p
+
+
+@app.get("/api/studio/projects/{sid}")
+def st_get(sid: str):
+    return _sget(studio.project, sid)
+
+
+@app.put("/api/studio/projects/{sid}")
+def st_put(sid: str, body: dict):
+    return _sget(studio.put_project, sid, body)
+
+
+@app.delete("/api/studio/projects/{sid}")
+def st_del(sid: str):
+    _sget(studio.delete_project, sid)
+    return {"ok": True}
+
+
+@app.post("/api/studio/projects/{sid}/render")
+def st_render(sid: str, body: dict | None = None):
+    b = body or {}
+    p = _sget(studio.project, sid)
+    if studio.duration(p) <= 0:
+        raise HTTPException(400, "a linha do tempo está vazia")
+    if (p.get("render") or {}).get("status") in ("na fila", "renderizando"):
+        raise HTTPException(400, "já está renderizando")
+    studio.queue_render(sid, quality=b.get("quality", "alta"), res=b.get("res"), fps=b.get("fps"))
+    return {"ok": True}
+
+
+@app.get("/api/studio/projects/{sid}/render")
+def st_render_state(sid: str):
+    p = _sget(studio.project, sid)
+    return {"render": p.get("render") or {}, "exports": p.get("exports") or []}
+
+
+@app.get("/studio-exports/{sid}/{name}")
+def st_export_file(sid: str, name: str, dl: int = 0):
+    f = studio.PROJ / Path(sid).name / "exports" / Path(name).name
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, filename=f.name if dl else None)
+
+
+@app.get("/api/studio/projects/{sid}/exports/{name}/thumb.jpg")
+def st_export_thumb(sid: str, name: str):
+    f = studio.PROJ / Path(sid).name / "exports" / Path(name).name
+    if not f.exists():
+        raise HTTPException(404)
+    return _thumb(f, 1.0, studio.PROJ / Path(sid).name / "thumbs" / (Path(name).stem + ".jpg"), "scale=320:-2")
+
+
+@app.get("/api/studio/fonts")
+def st_fonts():
+    return list(studio.FONTS)
+
+
+@app.get("/fonts/{name}")
+def font_file(name: str):
+    f = config.FONTS / Path(name).name
+    if not f.exists():
+        raise HTTPException(404)
+    return FileResponse(f, headers={"Cache-Control": "max-age=86400"})
 
 
 app.mount("/media", StaticFiles(directory=config.DATA), name="media")

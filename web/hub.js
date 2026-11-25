@@ -186,7 +186,7 @@ async function composer(pre) {
   // com mais de uma conta, nada vem marcado: escolher sempre evita postar no canal errado
   C = {video: null, file: null, cover: null, coverMs: null, sel: accs.length === 1 ? [accs[0].id] : [], title: "", caption: "", tags: [],
        per: {}, when: "now", sched: "", vids, tt: {}, ttInfo: {}, ck: {rights: false, music: false, transform: false}, upOrigin: {}};
-  if (pre) { const [p, c] = pre.split(":"); const v = vids.find(x => x.project === p && x.clip === c); if (v) pickVideo(v, true) }
+  if (pre) { const k = pre.lastIndexOf(":"), p = pre.slice(0, k), c = pre.slice(k + 1); const v = vids.find(x => x.project === p && x.clip === c); if (v) pickVideo(v, true) }
   renderComposer();
   accs.filter(a => a.platform === "tiktok").forEach(a => loadTT(a.id));
 }

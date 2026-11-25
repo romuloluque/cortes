@@ -26,6 +26,8 @@
     <nav class="nav" id="nav" aria-label="Principal">
       <div class="navl overline">Criar</div>
       <a href="#" data-n="" title="Colar um vídeo e gerar cortes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>Início</a>
+      <a href="#estudio" data-n="estudio" title="Editor de vídeo com linha do tempo, legendas, narração"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 14h20M7 14v6M12 14v6M17 14v6M10 7.5l4 2.5-4 2.5z"/></svg>Editor</a>
+      <a href="#voz" data-n="voz" title="Narração por IA: texto vira voz, clone a sua"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0014 0M12 17v5"/></svg>Narração</a>
       <a href="#conversor" data-n="conversor" title="Mudar qualidade, tamanho ou formato; tirar o áudio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg>Conversor<span class="badge" id="nb-cv"></span></a>
       <div class="navl overline">Publicar</div>
       <a href="#hub/novo" data-n="hub/novo" title="Postar ou agendar um vídeo nas redes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>Publicar</a>
@@ -206,9 +208,9 @@ function renderActPop() {
 }
 function toggleAct(e) { e.stopPropagation(); if (!actItems.length) return; const p = $("#actpop"); p.classList.toggle("on"); if (p.classList.contains("on")) renderActPop() }
 addEventListener("click", e => { if (!e.target.closest("#actpop")) $("#actpop")?.classList.remove("on") });
-function setNav(h) { $$("#nav a").forEach(a => a.classList.toggle("on", (h || "").split("?")[0] === a.dataset.n)) }
+function setNav(h) { h = (h || "").split("?")[0]; if (h.startsWith("estudio/")) h = "estudio"; $$("#nav a").forEach(a => a.classList.toggle("on", h === a.dataset.n)) }
 function go(id, push=true) {
-  Hub.leave(); window.Conv && Conv.leave(); setNav(id ? "#projeto" : "");
+  Hub.leave(); window.Conv && Conv.leave(); window.Studio && Studio.leave(); window.Voz && Voz.leave(); setNav(id ? "#projeto" : "");
   cur = id; clearTimeout(timer); closeEditor(true); gallerySig = "";
   if (push) history.pushState(null, "", id ? "#"+id : "#");
   $("#main").scrollTop = 0;
@@ -219,8 +221,11 @@ window.onpopstate = () => route();
 function route() {
   const h = location.hash.slice(1);
   setNav(h);
-  if (h === "conversor") { cur = null; clearTimeout(timer); closeEditor(true); Hub.leave(); loadList(); return Conv.route() }
+  if (h === "conversor") { cur = null; clearTimeout(timer); closeEditor(true); Hub.leave(); Studio.leave(); Voz.leave(); loadList(); return Conv.route() }
   window.Conv && Conv.leave();
+  if (h === "estudio" || h.startsWith("estudio/")) { cur = null; clearTimeout(timer); closeEditor(true); Hub.leave(); Voz.leave(); loadList(); return Studio.route(h) }
+  if (h === "voz") { cur = null; clearTimeout(timer); closeEditor(true); Hub.leave(); Studio.leave(); loadList(); return Voz.route() }
+  window.Studio && Studio.leave(); window.Voz && Voz.leave();
   if (h === "hub" || h.startsWith("hub/") || h === "canais") { cur = null; clearTimeout(timer); closeEditor(true); loadList(); return Hub.route(h) }
   Hub.leave();
   const [pid, cid] = h.split("/");
@@ -352,6 +357,7 @@ addEventListener("dragleave", () => { if (--dragN <= 0) { dragN = 0; $("#dz").cl
 addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", e => { e.preventDefault(); dragN = 0; $("#dz").classList.remove("on");
   if (window.Conv && Conv.isActive()) { if (e.dataTransfer.files.length) Conv.add(e.dataTransfer.files); return }
+  if (location.hash.startsWith("#estudio/") && window.Studio) { if (e.dataTransfer.files.length) Studio.dropFiles(e.dataTransfer.files); return }
   const f = e.dataTransfer.files[0]; if (!f) return;
   if (!f.type.startsWith("video/") && !/\.(mp4|mov|mkv|webm|m4v|avi)$/i.test(f.name)) return toast("Isso não parece um vídeo");
   if (cur) go(null); setTimeout(() => create(f), 50) });
@@ -1039,7 +1045,7 @@ addEventListener("keydown", e => {
   opts.min_s = Math.max(61, +opts.min_s || 61); opts.max_s = Math.max(opts.min_s + 15, Math.min(175, +opts.max_s || 90));
   renderThemer();
   STYLES = await api("/api/styles");
-  while (!window.Hub || !window.Conv) await new Promise(r => setTimeout(r, 20));
+  while (!window.Hub || !window.Conv || !window.Studio || !window.Voz) await new Promise(r => setTimeout(r, 20));
   route();
   setInterval(() => { if (!document.hidden) loadList() }, 5000);
   loadAct(); setInterval(() => { if (!document.hidden) loadAct() }, 2500);
@@ -1047,5 +1053,7 @@ addEventListener("keydown", e => {
 </script>
 <script src="/hub.js"></script>
 <script src="/convert.js"></script>
+<script src="/studio.js"></script>
+<script src="/voz.js"></script>
 </body>
 </html>

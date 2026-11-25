@@ -39,6 +39,26 @@ def _boom(dur=0.5):
     return np.stack([x, x], 1).astype(np.float32)
 
 
+def _pop(dur=0.12):
+    """Estalo curtinho (texto aparecendo)."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    f = 1400 * np.exp(-t * 30) + 380
+    x = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 38)
+    x /= np.abs(x).max()
+    return np.stack([x, x], 1).astype(np.float32)
+
+
+def _ding(dur=1.2):
+    """Sino suave (dica, destaque)."""
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    x = sum(a * np.sin(2 * np.pi * f * t) * np.exp(-t * d) for f, a, d in ((1318.5, 1, 3.2), (2637, 0.35, 5), (3951, 0.15, 7)))
+    x[: int(0.003 * SR)] *= np.linspace(0, 1, int(0.003 * SR))
+    x /= np.abs(x).max()
+    return np.stack([x, np.roll(x, 25)], 1).astype(np.float32)
+
+
 _CACHE = {}
 
 
@@ -51,6 +71,10 @@ def get(name):
             _CACHE[name] = (_whoosh(0.6, 0.42, 500, 9000, 2) * 0.7, 0.42)
         elif name == "boom":
             _CACHE[name] = (_boom() * 0.6, 0.0)
+        elif name == "pop":
+            _CACHE[name] = (_pop() * 0.6, 0.0)
+        elif name == "ding":
+            _CACHE[name] = (_ding() * 0.5, 0.0)
         else:
             raise KeyError(name)
     return _CACHE[name]
