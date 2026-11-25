@@ -251,6 +251,62 @@ def redo(pid: str, body: dict):
     return p
 
 
+@app.get("/api/projects/{pid}/viral")
+def project_viral(pid: str):
+    _get(pid)
+    return pipeline.viral_map(pid)
+
+
+@app.post("/api/projects/{pid}/viral/refresh")
+def project_viral_refresh(pid: str):
+    """Busca de novo os sinais e os cortes virais (ex.: projeto antigo, de antes desse recurso)."""
+    p = _get(pid)
+    from . import viral as _v
+    if not _v.is_youtube(p.get("source")):
+        raise HTTPException(400, "só funciona com vídeos do YouTube")
+    d = config.DATA / pid
+
+    def run():
+        try:
+            (d / "signals.json").unlink(missing_ok=True)
+            (d / "refs.json").unlink(missing_ok=True)
+            o = p.get("opts") or {}
+            sig = _v.fetch_signals(p["source"], d, float(o.get("cut_from") or 0))
+            words = json.loads((d / "words.json").read_text())
+            _v.find_refs(d, words, sig)
+            with pipeline.LOCK:                        # recalcula os sinais e a nota dos cortes que já existem
+                q = pipeline.load(pid)
+                sig, refs = _v.load(d)
+                en = _v.energy(d)
+                for c in q["clips"]:
+                    dsc, w = _v.data_score(sig, refs, en, c["start"], c["end"])
+                    ai_sc = c.get("score_ai") or c["score"]
+                    c.update(score_ai=ai_sc, score_data=dsc, signals=pipeline._sig_summary(w),
+                             score=_v.blend(ai_sc, sig, dsc, w))
+                q["viral_status"] = "pronto"
+                pipeline.save(q)
+        except Exception as ex:
+            traceback.print_exc()
+            with pipeline.LOCK:
+                q = pipeline.load(pid); q["viral_status"] = "erro: " + str(ex)[:200]; pipeline.save(q)
+    with pipeline.LOCK:
+        q = pipeline.load(pid); q["viral_status"] = "buscando"; pipeline.save(q)
+    threading.Thread(target=run, daemon=True).start()
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/clips")
+def project_add_clip(pid: str, body: dict):
+    _get(pid)
+    try:
+        c = pipeline.add_clip(pid, float(body["start"]), float(body["end"]), body.get("title", ""), body.get("hook", ""),
+                              body.get("why", ""), body.get("ref"))
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    _queue_renders(pid, [c["id"]])
+    return c
+
+
 @app.get("/api/projects/{pid}/clips/{cid}/words")
 def clip_words(pid: str, cid: str, pad: float = 0):
     """Palavras do corte (com correções). pad = segundos extras antes/depois, para ajustar o corte."""

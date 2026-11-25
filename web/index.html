@@ -461,6 +461,7 @@ function renderGallery() {
     ${p.compilation ? `<div class="callout">${I.film}<b>Compilado longo</b> · ${p.compilation.status === "renderizando" ? `<span class="spin text-accent" style="width:12px;height:12px"></span> gerando ${Math.round((p.compilation.progress || 0) * 100)}%` : p.compilation.status === "erro" ? `<span class="text-danger">erro: ${esc((p.compilation.error || "").slice(0, 120))}</span>` : `${dur(p.compilation.duration)} · ${p.compilation.clips.length} trechos${p.compilation.long_enough ? "" : ` · <span class="text-warning">abaixo de 8 min: peça mais cortes para render mais horas</span>`}`}
       <span class="grow"></span>${p.compilation.file && p.compilation.status === "pronto" ? `<a class="btn sm" href="/media/${p.id}/renders/${p.compilation.file}" download>${I.dl}Baixar</a>` : ""}</div>` : ""}
     ${busy.length ? `<div class="callout accent rbar"><span class="spin text-accent"></span><span id="rtxt"></span><div class="bar"><i id="rbar"></i></div><span class="hint" id="reta"></span></div>` : ""}</div>
+    <div id="vmap"></div>
     <div class="toolbar"><h2 class="cnt">Cortes</h2><div class="seg" role="group" aria-label="Ordenar">
       <button class="${gsort==="score"?"on":""}" onclick="setSort('score')">Melhores primeiro</button>
       <button class="${gsort==="time"?"on":""}" onclick="setSort('time')">Ordem do vídeo</button></div>
@@ -468,6 +469,7 @@ function renderGallery() {
     <div class="gallery">${clips.map(card).join("")}</div></div>`;
   bindCards();
   updateProgress();
+  loadViral();
 }
 function originBox(p) {
   const o = p.origin || {};
@@ -515,7 +517,76 @@ function card(c) {
       <span class="sc ${scClass(c.score)}">${c.score}</span>${tag}<span class="du">${dur(c.out_duration && c.file && !c.stale ? c.out_duration : c.end-c.start)}</span>${ov}
       ${c.file && !busy ? `<video muted loop playsinline preload="none" data-src="/media/${proj.id}/renders/${c.file}"></video>` : ""}
     </div>
-    <div class="ct">${esc(c.title)}</div><div class="ch">“${esc(c.hook)}”</div>${badges(c)}</div>`;
+    <div class="ct">${esc(c.title)}</div><div class="ch">“${esc(c.hook)}”</div>${sigBadges(c)}${badges(c)}</div>`;
+}
+/* ---------- viralidade: por que o corte, mapa do vídeo, cortes que já viralizaram ---------- */
+const kfmt = n => n >= 1e6 ? (n / 1e6).toFixed(1).replace(".", ",") + " mi" : n >= 1e3 ? Math.round(n / 1e3) + " mil" : String(n || 0);
+function whyBox(c) {
+  const s = c.signals || {}, N = c.notas || {};
+  const bar = (n, v) => `<div style="display:grid;grid-template-columns:110px 1fr 28px;gap:8px;align-items:center;font-size:12.5px;margin-top:4px"><span>${n}</span><div style="height:6px;border-radius:9px;background:var(--surface-3);overflow:hidden"><i style="display:block;height:100%;width:${v * 10}%;background:var(--accent)"></i></div><b>${v}</b></div>`;
+  let h = `<b>Nota ${c.score}</b>${c.score_data != null ? ` <span class="hint">(IA ${c.score_ai ?? "–"} · dados ${c.score_data})</span>` : ""}<br>${esc(c.why || "")}`;
+  if (Object.keys(N).length) h += `<div style="margin-top:8px">${[["gancho", "Gancho"], ["historia", "História completa"], ["emocao", "Emoção"], ["compartilhavel", "Compartilhável"]].filter(([k]) => N[k] != null).map(([k, n]) => bar(n, +N[k])).join("")}</div>`;
+  const ev = [];
+  if (s.ref) ev.push(`🏆 <b>Já viralizou:</b> <a class="link" href="${esc(s.ref.url)}" target="_blank">“${esc(s.ref.title)}”</a> · ${kfmt(s.ref.views)} visualizações${s.ref.channel ? " · " + esc(s.ref.channel) : ""}`);
+  if (s.heat != null && s.heat >= 0.5) ev.push(`🔥 Entre os trechos <b>mais repetidos</b> do vídeo (${Math.round(s.heat * 100)})`);
+  if (s.comments) ev.push(`💬 <b>${s.comments} comentário${s.comments > 1 ? "s" : ""}</b> citam esse minuto (${s.likes} curtidas)${s.top_comment ? `<br><span class="hint">“${esc(s.top_comment.slice(0, 140))}”</span>` : ""}`);
+  if (s.energy != null && s.energy >= 2) ev.push(`⚡ Pico de reação no áudio (risada, grito)`);
+  if (c.evidencia) ev.push(`<span class="hint">IA: ${esc(c.evidencia)}</span>`);
+  if (ev.length) h += `<div style="margin-top:10px;display:flex;flex-direction:column;gap:6px">${ev.join("")}</div>`;
+  return h + `<div style="margin-top:10px">Gancho: “${esc(c.hook)}”</div>`;
+}
+function sigBadges(c) {
+  const s = c.signals || {}, b = [];
+  if (s.ref) b.push(`<span title="Esse trecho já viralizou: ${esc(s.ref.title)}">🏆 ${kfmt(s.ref.views)}</span>`);
+  if (s.heat != null && s.heat >= 0.5) b.push(`<span title="Entre os mais repetidos do vídeo">🔥 ${Math.round(s.heat * 100)}</span>`);
+  if (s.comments) b.push(`<span title="Comentários que citam esse minuto">💬 ${s.comments}</span>`);
+  return b.length ? `<div class="hint" style="display:flex;gap:10px;margin-top:4px;font-size:12px">${b.join("")}</div>` : "";
+}
+let VM = {pid: null, data: null};
+async function loadViral(force) {
+  if (!proj) return;
+  if (VM.pid !== proj.id || force) { VM = {pid: proj.id, data: null}; try { VM.data = await api(`/api/projects/${proj.id}/viral`) } catch { VM.data = {} } }
+  drawViral();
+}
+function drawViral() {
+  const el = $("#vmap"); if (!el || !proj || VM.pid !== proj.id || !VM.data) return;
+  const v = VM.data, D = proj.meta.duration || 1, W = 1000, H = 92, X = t => (t / D * W).toFixed(1);
+  const yt = proj.source.startsWith("http") && /youtu/.test(proj.source);
+  if (!v.has_youtube && !v.energy?.length) { el.innerHTML = ""; return }
+  const busy = (proj.viral_status || "") === "buscando";
+  let svg = "";
+  if (v.heatmap.length) svg += `<path d="M0 ${H} ${v.heatmap.map(h => `L${X((h.s + h.e) / 2)} ${(H - 6 - h.v * (H - 14)).toFixed(1)}`).join(" ")} L${W} ${H}Z" fill="var(--accent)" opacity=".28"/>
+    <path d="${v.heatmap.map((h, i) => `${i ? "L" : "M"}${X((h.s + h.e) / 2)} ${(H - 6 - h.v * (H - 14)).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+  else if (v.energy.length) svg += `<path d="${v.energy.map((z, i) => `${i ? "L" : "M"}${X(i * v.energy_step)} ${(H - 6 - Math.max(0, Math.min(1, (z + 2) / 6)) * (H - 14)).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--text-subtle)" stroke-width="1.2"/>`;
+  svg += proj.clips.map(c => `<g style="cursor:pointer" onclick="openEditor('${c.id}')"><rect x="${X(c.start)}" y="2" width="${Math.max(3, X(c.end) - X(c.start))}" height="${H - 4}" rx="4" fill="var(--info, #3d8bff)" opacity=".16" stroke="var(--info, #3d8bff)" stroke-opacity=".6"/><text x="${+X(c.start) + 4}" y="14" font-size="11" font-weight="700" fill="var(--text)">${c.id.slice(1)}</text><title>${esc(c.title)} · nota ${c.score}</title></g>`).join("");
+  svg += v.refs.map(r => `<g><rect x="${X(r.start)}" y="${H - 10}" width="${Math.max(3, X(r.end) - X(r.start))}" height="8" rx="3" fill="#f5b301"/><title>🏆 ${esc(r.title)} · ${kfmt(r.views)} visualizações</title></g>`).join("");
+  svg += v.comments.map(c => `<circle cx="${X(c.t)}" cy="${H - 22}" r="${Math.min(6, 2 + Math.log10(c.likes + 1) * 1.6).toFixed(1)}" fill="var(--danger, #e5484d)" opacity=".75"><title>💬 ${fmt(c.t, 0)} · ${c.likes}♥ · ${esc(c.text.slice(0, 120))}</title></circle>`).join("");
+  const covered = r => proj.clips.find(c => c.start < r.end - 5 && c.end > r.start + 5);
+  el.innerHTML = `<div class="surface" style="padding:14px 16px;margin-top:14px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;font-size:15px">Mapa de viralidade</h3>
+      <span class="hint">${v.heatmap.length ? `<span style="color:var(--accent-text)">━</span> mais repetidos · ` : "linha = energia do áudio · "}<span style="color:var(--danger)">●</span> comentários com tempo · <span style="color:#f5b301">▬</span> já viralizou · <span style="color:var(--info,#3d8bff)">▭</span> seus cortes (clique)</span>
+      <span style="flex:1"></span>${v.stats?.view_count ? `<span class="hint">${kfmt(v.stats.view_count)} views · ${kfmt(v.stats.comment_count)} comentários</span>` : ""}
+      ${yt ? `<button class="btn sm ghost" onclick="refreshViral()" ${busy ? "disabled" : ""}>${busy ? '<span class="spin" style="width:12px;height:12px"></span>buscando…' : I.redo + (v.has_youtube ? "Atualizar" : "Buscar sinais do YouTube")}</button>` : ""}</div>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:96px;margin-top:8px;display:block">${svg}</svg>
+    <div style="display:flex;justify-content:space-between" class="hint"><span>0:00</span><span>${fmt(D / 2, 0)}</span><span>${fmt(D, 0)}</span></div>
+    ${v.refs.length ? `<h4 style="margin:14px 0 8px;font-size:13.5px">🏆 Cortes deste vídeo que já viralizaram em outros canais</h4>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px">${v.refs.map((r, i) => { const cv = covered(r); return `<div style="display:grid;grid-template-columns:72px 1fr;gap:10px;align-items:start;border:1px solid var(--border);border-radius:12px;padding:8px;background:var(--surface-1)">
+        <a href="${esc(r.url)}" target="_blank" title="Assistir no YouTube" style="display:block;aspect-ratio:9/14;border-radius:8px;background:#000 url('${esc(r.thumb)}') center/cover;position:relative"><span style="position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:20px;text-shadow:0 1px 4px #000">▶</span></a>
+        <div style="min-width:0;font-size:12.5px"><b style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(r.title)}</b>
+          <div class="hint">${kfmt(r.views)} views · ${esc(r.channel || "")}<br>trecho ${fmt(r.start, 0)} → ${fmt(r.end, 0)}</div>
+          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><a class="btn sm" href="${esc(r.url)}" target="_blank">Assistir</a>
+          ${cv ? `<button class="btn sm ghost" onclick="openEditor('${cv.id}')">Já é o corte ${cv.id.slice(1)}</button>` : `<button class="btn sm pri" onclick="useRef(${i},this)">Criar corte deste trecho</button>`}</div></div></div>` }).join("")}</div>` :
+      v.has_youtube ? `<div class="hint" style="margin-top:8px">Nenhum Short de outro canal com trechos deste vídeo foi encontrado.</div>` : ""}</div>`;
+}
+async function refreshViral() {
+  try { await postJSON(`/api/projects/${proj.id}/viral/refresh`); proj.viral_status = "buscando"; drawViral(); toast("Buscando sinais e cortes virais… leva 1–3 min");
+    const t = setInterval(async () => { if (!proj) return clearInterval(t); const p = await api("/api/projects/" + proj.id); if (p.viral_status !== "buscando") { clearInterval(t); proj = p; gallerySig = ""; renderGallery(); loadViral(true); toast(p.viral_status === "pronto" ? "Sinais atualizados" : p.viral_status) } }, 3000);
+  } catch (e) { toast(e.message) }
+}
+async function useRef(i, btn) {
+  const r = VM.data.refs[i]; btn.disabled = true; btn.textContent = "Criando…";
+  try { const c = await postJSON(`/api/projects/${proj.id}/clips`, {start: r.start, end: r.end, title: r.title.slice(0, 60), why: `Esse trecho já viralizou: “${r.title}” teve ${kfmt(r.views)} visualizações em ${r.channel || "outro canal"}.`, ref: r.id});
+    toast("Corte criado e renderizando"); gallerySig = ""; await loadProject(); drawViral(); openEditor(c.id) } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = "Criar corte deste trecho" }
 }
 function badges(c) {
   if (!c.file || c.stale) return "";
@@ -844,7 +915,7 @@ function renderTab() {
       <div class="sect"><h4 class="overline">Texto do post</h4><textarea id="pc" rows="5">${esc(c.caption||"")}</textarea>
         <div class="row" style="margin-top:8px"><button class="btn sm" onclick="copyText($('#pt').value + '\\n\\n' + $('#pc').value)">${I.copy}Copiar título + texto</button><button class="btn sm ghost" onclick="copyText($('#pc').value)">Copiar só o texto</button></div></div>
       <div class="sect"><h4 class="overline">Publicar</h4>${c.file ? `<button class="btn pri" onclick="location.hash='hub/novo?v=${proj.id}:${c.id}'">${I.spark}Publicar ou agendar este corte</button><div class="hint" style="margin-top:6px">Abre o Hub com o vídeo, o título e o texto já preenchidos.</div>` : `<div class="hint">Renderize o corte para poder publicar.</div>`}</div>
-      <div class="sect"><h4 class="overline">Por que a IA escolheu</h4><div class="info"><b>Nota ${c.score}</b> · ${esc(c.why)}<br><br>Gancho: “${esc(c.hook)}”</div></div>`;
+      <div class="sect"><h4 class="overline">Por que esse corte</h4><div class="info">${whyBox(c)}</div></div>`;
     $("#pt").onchange = e => setClip({title: e.target.value.trim()}, true);
     $("#pc").onchange = e => setClip({caption: e.target.value}, true);
   }

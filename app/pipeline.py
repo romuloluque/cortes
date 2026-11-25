@@ -7,7 +7,7 @@ import uuid
 import numpy as np
 from pathlib import Path
 
-from . import ai, config, edit, ingest, reframe, render, zoom
+from . import ai, config, viral, edit, ingest, reframe, render, zoom
 
 
 LOCK = threading.RLock()          # protege project.json (servidor e worker gravam nele)
@@ -64,6 +64,15 @@ def extend_to_min(words, s, e, duration):
     return None
 
 
+def _sig_summary(w):
+    if not w:
+        return {}
+    r = (w.get("refs") or [None])[0]
+    return {"heat": w.get("heat"), "comments": w.get("comments", 0), "likes": w.get("likes", 0),
+            "top_comment": w.get("top_comment"), "energy": w.get("energy"),
+            "ref": {k: r[k] for k in ("id", "title", "views", "url", "channel")} if r else None}
+
+
 def _history():
     try:
         from . import hub
@@ -92,6 +101,7 @@ def process(pid):
     p = load(pid)
     d = pdir(pid)
     try:
+        sig_thread = None if (d / "signals.json").exists() else viral.collect(p, d)   # em paralelo ao download
         if not (d / "source.mp4").exists():
             a, b = p["opts"].get("cut_from"), p["opts"].get("cut_to")
             sec = (a or 0.0, b) if (a or b) else None
@@ -118,21 +128,42 @@ def process(pid):
         words = json.loads((d / "words.json").read_text())
         segments = json.loads((d / "segments.json").read_text())
 
+        # sinais de viralização: mais repetidos, comentários com tempo, energia do áudio, Shorts que já viralizaram
+        if sig_thread:
+            step(p, "lendo os sinais do YouTube (mais repetidos, comentários)", 0.0)
+            sig_thread.join(timeout=300)
+        sig, refs = viral.load(d)
+        if sig and not (d / "refs.json").exists():
+            step(p, "procurando cortes deste vídeo que já viralizaram", 0.0)
+            try:
+                viral.find_refs(d, words, sig, lambda x: throttle(p, "procurando cortes deste vídeo que já viralizaram", x))
+            except Exception as ex:
+                print("busca de cortes virais falhou:", ex)
+            sig, refs = viral.load(d)
+        en = viral.energy(d)
+        annotated = viral.annotate(segments, sig, refs, en) if (sig or en) else None
+
         step(p, "a IA está escolhendo os melhores trechos", 0.5)
         o = p["opts"]
         clips = ai.select_clips(segments, p["meta"]["duration"], n=int(o.get("count", 10)),
                                 min_s=max(config.MONET_MIN + 4, int(o.get("min_s", config.MONET_MIN))),
                                 max_s=max(config.MONET_MIN + 20, int(o.get("max_s", config.MONET_MAX))),
-                                instructions=o.get("instructions", ""), history=_history())
+                                instructions=o.get("instructions", ""), history=_history(),
+                                annotated=annotated, refs=refs)
         out = []
         for n, c in enumerate(clips):
             s, e = ai.snap_clip(c, words, p["meta"]["duration"])
             e = extend_to_min(words, s, e, p["meta"]["duration"])
             if e is None or any(s < x["end"] - 1 and e > x["start"] + 1 for x in out):
                 continue                     # não dá para chegar na duração mínima monetizável
+            ai_sc = int(c.get("score", 0))
+            dsc, w = viral.data_score(sig, refs, en, s, e)
             out.append({"id": f"c{n + 1:02d}", "start": round(s, 2), "end": round(e, 2),
                         "orig_start": round(s, 2), "orig_end": round(e, 2),
-                        "score": int(c.get("score", 0)), "title": c.get("title", ""),
+                        "score": viral.blend(ai_sc, sig, dsc, w), "score_ai": ai_sc,
+                        "score_data": dsc, "notas": c.get("notas") if isinstance(c.get("notas"), dict) else {},
+                        "evidencia": c.get("evidencia", ""), "signals": _sig_summary(w),
+                        "title": c.get("title", ""),
                         "hook": c.get("hook", ""), "why": c.get("why", ""), "caption": c.get("caption", ""),
                         "style": o.get("style", "classico"), "layout": "auto", "show_title": False, "zoom": True,
                         "hook_on": o.get("hook_on", True), "cut_pauses": o.get("cut_pauses", True), "sfx": o.get("sfx", True),
@@ -160,6 +191,70 @@ def process(pid):
         p["status"], p["error"] = "erro", str(ex)
         save(p)
         raise
+
+
+def add_clip(pid, start, end, title="", hook="", why="", ref=None):
+    """Novo corte num trecho escolhido (ex.: o trecho de um Short que já viralizou), já no padrão monetizável."""
+    d = pdir(pid)
+    words = json.loads((d / "words.json").read_text())
+    with LOCK:
+        p = load(pid)
+        dur = p["meta"]["duration"]
+        s, e = ai.snap_clip({"start": start, "end": end}, words, dur)
+        if e - s > config.MONET_HARD_MAX:
+            e = s + config.MONET_MAX
+            s, e = ai.snap_clip({"start": s, "end": e}, words, dur)
+        e2 = extend_to_min(words, s, e, dur)
+        if e2 is None:
+            raise ValueError("não dá para chegar em 61 s a partir desse ponto")
+        e = e2
+        sig, refs = viral.load(d)
+        en = viral.energy(d)
+        dsc, w = viral.data_score(sig, refs, en, s, e)
+        o = p["opts"]
+        n = 1 + max([int(c["id"][1:]) for c in p["clips"] if c["id"][1:].isdigit()] or [0])
+        cw = clip_words(words, s, e)
+        c = {"id": f"c{n:02d}", "start": round(s, 2), "end": round(e, 2), "orig_start": round(s, 2), "orig_end": round(e, 2),
+             "score": dsc or 70, "score_ai": None, "score_data": dsc, "notas": {}, "evidencia": why,
+             "signals": _sig_summary(w), "title": title or " ".join(x["w"] for x in cw[:8]),
+             "hook": hook or " ".join(x["w"] for x in cw[:12]), "why": why or "Trecho escolhido por você",
+             "caption": "", "style": o.get("style", "classico"), "layout": "auto", "show_title": False, "zoom": True,
+             "hook_on": o.get("hook_on", True), "cut_pauses": o.get("cut_pauses", True), "sfx": o.get("sfx", True),
+             "fixes": {}, "status": "sugerido", "file": None}
+        if ref:
+            c["from_ref"] = ref
+        p["clips"].append(c)
+        save(p)
+
+    def review():                                   # correção de legenda, zoom e gancho (bônus, em segundo plano)
+        try:
+            idx = [x["i"] for x in cw]
+            fixes, zw, hooks = ai.fix_captions({c["id"]: [x["w"] for x in cw]}, p["title"])
+            with LOCK:
+                q = load(pid)
+                cc = next(x for x in q["clips"] if x["id"] == c["id"])
+                cc["fixes"] = {str(idx[i]): w for i, w in fixes.get(c["id"], {}).items() if 0 <= i < len(idx)}
+                cc["zoom_words"] = [idx[i] for i in zw.get(c["id"], []) if 0 <= i < len(idx)]
+                h = hooks.get(c["id"])
+                if h and 0 <= h[0] <= h[1] < len(idx):
+                    cc["hook_words"] = [idx[h[0]], idx[h[1]]]
+                save(q)
+        except Exception as ex:
+            print("revisão do corte novo falhou:", ex)
+    threading.Thread(target=review, daemon=True).start()
+    return c
+
+
+def viral_map(pid):
+    """Dados para o mapa de viralidade do projeto."""
+    d = pdir(pid)
+    sig, refs = viral.load(d)
+    en = viral.energy(d)
+    k = max(1, len(en) // 400)                      # no máximo ~400 pontos de energia
+    return {"heatmap": sig.get("heatmap") or [], "stats": sig.get("stats") or {},
+            "comments": sorted(sig.get("comments") or [], key=lambda c: -c["likes"])[:80],
+            "energy": [max(en[i:i + k]) for i in range(0, len(en), k)], "energy_step": k, "refs": refs,
+            "has_youtube": bool(sig)}
 
 
 _PLOCKS: dict = {}

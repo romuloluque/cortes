@@ -48,25 +48,41 @@ Critérios (nessa ordem de importância):
 3. EMOÇÃO / VALOR: humor, surpresa, polêmica, história pessoal forte, dado chocante, conselho prático que vale compartilhar.
 4. Trechos diferentes entre si: nada de dois cortes sobre a mesma coisa. Não se sobrepõem.
 5. Palavrões, gírias e humor pesado são permitidos e muitas vezes são o que torna o trecho bom. Nunca evite um trecho por causa disso.
-{extra}
+{extra}{signals}
 Regras de tempo:
 - "start" é o segundo exato do início da primeira frase do corte e "end" o fim da última (use os tempos da transcrição).
 - Para chegar no fim da ideia, pode passar um pouco do limite de duração; não corte a conclusão.
 
 Responda com um array JSON, do melhor para o pior:
-[{{"start": 123.4, "end": 178.9, "score": 0-100 (potencial de viralizar, seja exigente: 90+ só se for excepcional), "title": "título curto e chamativo para a capa (até 60 caracteres)", "hook": "a primeira frase do corte, como foi dita (sem censurar palavrões)", "why": "por que funciona, em uma frase", "caption": "legenda para postar com 2-4 hashtags"}}]
+[{{"start": 123.4, "end": 178.9, "score": 0-100 (potencial de viralizar, seja exigente: 90+ só se for excepcional), "notas": {{"gancho": 0-10, "historia": 0-10, "emocao": 0-10, "compartilhavel": 0-10}}, "evidencia": "quais sinais de dados apoiam (🔥/💬/⚡/🏆) ou \"só o conteúdo\"", "ref": "id do Short que já viralizou nesse trecho, ou null", "title": "título curto e chamativo para a capa (até 60 caracteres)", "hook": "a primeira frase do corte, como foi dita (sem censurar palavrões)", "why": "por que funciona, em uma frase", "caption": "legenda para postar com 2-4 hashtags"}}]
 
 TRANSCRIÇÃO:
 {transcript}"""
 
 
-def select_clips(segments, duration, n=10, min_s=25, max_s=75, instructions="", kind="podcast/conversa", history=""):
-    lines = "\n".join(f"[{s['s']:.1f}] {s['text']}" for s in segments)
+SIGNALS_HELP = """
+SINAIS REAIS DE AUDIÊNCIA (dados do YouTube e do áudio, marcados no fim das linhas entre chaves):
+- 🔥N = trecho entre os 20% MAIS REPETIDOS do vídeo (N = 0–100, intensidade do gráfico "mais repetidos"). As pessoas voltaram para rever: forte sinal de momento viral.
+- 💬N(M♥) = N comentários citam esse minuto exato, somando M curtidas. O público apontou esse momento.
+- ⚡ = pico de volume (risada, grito, reação forte).
+- 🏆V = um Short de outro canal com ESSE trecho já viralizou com V visualizações. Prova de que funciona.
+Use os sinais como evidência forte, mas o corte ainda precisa de gancho e história completa. Trechos 🏆 e 🔥 com 💬 devem entrar, ajustando início e fim para o melhor gancho e para a duração pedida.
+{refs}"""
+
+
+def select_clips(segments, duration, n=10, min_s=25, max_s=75, instructions="", kind="podcast/conversa", history="",
+                 annotated=None, refs=None):
+    lines = annotated or "\n".join(f"[{s['s']:.1f}] {s['text']}" for s in segments)
+    signals = ""
+    if annotated and "{" in annotated:
+        rl = "\n".join(f"- id {r['id']}: \"{r['title']}\" ({r['views']} visualizações, canal {r['channel']}) = trecho {r['start']:.0f}s–{r['end']:.0f}s do original"
+                       for r in refs or [])
+        signals = SIGNALS_HELP.format(refs=("\nShorts deste vídeo que já viralizaram:\n" + rl) if rl else "")
     extra = f"\nPedido específico do usuário (prioridade máxima): {instructions}\n" if instructions.strip() else ""
     if history:
         extra += "\n" + history + "\n"
     prompt = SELECT_PROMPT.format(kind=kind, dur=fmt_t(duration), n=n, min_s=min_s, max_s=max_s,
-                                  extra=extra, transcript=lines)
+                                  extra=extra, signals=signals, transcript=lines)
     clips = parse_json(ask_claude(prompt, config.CLAUDE_SELECT_MODEL))
     return [c for c in clips if isinstance(c, dict) and "start" in c and "end" in c]
 
