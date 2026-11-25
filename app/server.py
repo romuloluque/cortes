@@ -291,7 +291,7 @@ def activity():
     try:
         from . import convert as _cv
         for j in _cv.load():
-            if j["status"] in ("na fila", "baixando", "convertendo"):
+            if j["status"] in ("na fila", "baixando", "convertendo", "criando quadros (IA)"):
                 items.append({"kind": "conversão", "title": j.get("name") or "arquivo", "step": j["status"],
                               "progress": j.get("progress", 0), "link": "#conversor"})
     except Exception:

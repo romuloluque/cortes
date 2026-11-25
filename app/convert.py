@@ -27,6 +27,29 @@ AUDIO_FORMATS = {   # nome: (extensão, argumentos)
     "flac": (".flac", ["-c:a", "flac"]),
     "opus": (".opus", ["-c:a", "libopus"]),
 }
+VT_SRC = config.ROOT / "tools" / "vtenhance.swift"
+VT_BIN = config.ROOT / "bin" / "vtenhance"
+_vt = {}
+
+
+def vt_tool():
+    """Ferramenta que cria quadros com a IA de vídeo do macOS (compila na primeira vez). None se o Mac não suporta."""
+    if "path" in _vt:
+        return _vt["path"]
+    _vt["path"] = None
+    try:
+        if not VT_BIN.exists() or VT_BIN.stat().st_mtime < VT_SRC.stat().st_mtime:
+            VT_BIN.parent.mkdir(exist_ok=True)
+            subprocess.run(["xcrun", "swiftc", "-O", "-swift-version", "5", str(VT_SRC), "-o", str(VT_BIN)],
+                           check=True, capture_output=True, timeout=300)
+        r = subprocess.run([str(VT_BIN), "--check"], capture_output=True, text=True, timeout=30)
+        if json.loads(r.stdout or "{}").get("fps"):
+            _vt["path"] = VT_BIN
+    except Exception:
+        traceback.print_exc()
+    return _vt["path"]
+
+
 QUALITY_VT = {"maxima": 80, "alta": 68, "equilibrada": 55, "leve": 42}       # VideoToolbox -q:v
 QUALITY_VP9 = {"maxima": 24, "alta": 30, "equilibrada": 34, "leve": 40}      # VP9 -crf
 
@@ -105,10 +128,31 @@ def _run_ffmpeg(cmd, duration, on_progress):
         raise RuntimeError("ffmpeg: " + "".join(err)[-600:])
 
 
-def video_cmd(src: Path, out: Path, info: dict, o: dict):
+def _run_tool(cmd, on_progress):
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    err = []
+    threading.Thread(target=lambda: err.extend(p.stderr.readlines()), daemon=True).start()
+    for line in p.stdout:
+        if line.startswith("PROG "):
+            try:
+                on_progress(float(line.split()[1]))
+            except ValueError:
+                pass
+    p.wait()
+    if p.returncode != 0:
+        raise RuntimeError("IA de vídeo: " + "".join(err)[-400:])
+
+
+def video_cmd(src: Path, out: Path, info: dict, o: dict, audio_src: Path | None = None, keep_fps: bool = False):
+    """keep_fps: não mexe nos quadros por segundo (a IA já dobrou ou não dá para aumentar sem inventar quadros).
+    audio_src: pega o áudio de outro arquivo (o original, quando o vídeo veio da IA)."""
     ext, vc, ac = VIDEO_FORMATS[o.get("format", "mp4")]
     cmd = [config.FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox", "-i", str(src)]
+    if audio_src:
+        cmd += ["-i", str(audio_src), "-map", "0:v:0", "-map", "1:a:0?"]
     vf = []
+    if o.get("enhance"):   # antes de mudar o tamanho: tira os blocos da compressão e o ruído
+        vf += ["deblock=filter=strong:block=8", "hqdn3d=2:1.5:4:4"]
     res = o.get("resolution", "original")
     if res != "original" and info.get("height"):
         target = int(res)
@@ -117,10 +161,10 @@ def video_cmd(src: Path, out: Path, info: dict, o: dict):
             vf.append(f"scale=-2:{target}:flags=lanczos")
         else:
             vf.append(f"scale={target}:-2:flags=lanczos")
-    if o.get("fps") and o["fps"] != "original":
+    if o.get("enhance"):   # depois de mudar o tamanho: nitidez adaptativa (realça bordas sem estourar)
+        vf.append("cas=0.7")
+    if not keep_fps and o.get("fps") and o["fps"] != "original":
         vf.append(f"fps={o['fps']}")
-    if o.get("enhance"):
-        vf += ["hqdn3d=1.5:1.5:6:6", "unsharp=5:5:0.6:5:5:0.0"]
     if vf:
         cmd += ["-vf", ",".join(vf)]
     target_mb = o.get("target_mb")
@@ -205,6 +249,7 @@ def run(jid):
             base = safe_name(src.get("name") or inp.stem)
         info = probe(inp)
         update(jid, status="convertendo", progress=0, input_info=info, name=j.get("name") or base)
+        ai_src = None                                    # vídeo com quadros criados pela IA (quando pedido)
         if j["mode"] == "audio":
             if not info["has_audio"]:
                 raise RuntimeError("esse vídeo não tem áudio")
@@ -212,11 +257,38 @@ def run(jid):
         else:
             if not info.get("width"):
                 raise RuntimeError("isso não é um vídeo")
-            cmd, ext = video_cmd(inp, d / "tmp", info, j["opts"])
+            o, notes = j["opts"], []
+            want = o.get("fps") if o.get("fps") not in (None, "", "original") else None
+            src_fps = info.get("fps") or 0
+            keep_fps = False
+            if want and src_fps and float(want) > src_fps * 1.2:      # pediu mais quadros do que o vídeo tem
+                tool = vt_tool() if abs(float(want) - 2 * src_fps) <= 2 else None
+                if tool:
+                    update(jid, status="criando quadros (IA)", progress=0)
+                    ai_src = d / "ia.mov"
+                    _run_tool([str(tool), str(inp), str(ai_src)], lambda x: prog(x * 0.7))
+                    keep_fps = True
+                    notes.append(f"{want} fps com quadros criados pela IA do Mac (o original tinha {src_fps:g})")
+                else:
+                    keep_fps = True
+                    notes.append(f"mantive {src_fps:g} fps: passar para {want} sem IA só repetiria quadros"
+                                 + ("" if abs(float(want) - 2 * src_fps) <= 2 else f" (a IA só dobra: {src_fps:g} → {2 * src_fps:g})"))
+            res = o.get("resolution", "original")
+            if res != "original" and info.get("height") and int(res) > min(info["width"], info["height"]):
+                notes.append(f"ampliado de {min(info['width'], info['height'])}p para {res}p: não cria detalhe novo, "
+                             "mas o YouTube usa uma compressão melhor em vídeos 1440p/4K")
+            if notes:
+                update(jid, notes=notes)
+            cmd, ext = video_cmd(ai_src or inp, d / "tmp", info, o, audio_src=inp if ai_src else None, keep_fps=keep_fps)
+            if ai_src:
+                update(jid, status="convertendo")
         out = d / (base + ext)
         cmd[-1] = str(d / ("saida" + ext))
-        last[0] = 0
-        _run_ffmpeg(cmd, info["duration"], prog)
+        base_p = 0.7 if ai_src else 0                    # a IA ocupa os primeiros 70% da barra
+        last[0] = base_p
+        _run_ffmpeg(cmd, info["duration"], lambda x: prog(base_p + x * (1 - base_p)))
+        if ai_src:
+            ai_src.unlink(missing_ok=True)
         (d / ("saida" + ext)).replace(out)
         if src["type"] == "url":
             inp.unlink(missing_ok=True)
@@ -249,5 +321,5 @@ def _worker():
 def start():
     threading.Thread(target=_worker, daemon=True).start()
     for j in load():                                   # retoma o que ficou pela metade
-        if j["status"] in ("na fila", "baixando", "convertendo"):
+        if j["status"] in ("na fila", "baixando", "convertendo", "criando quadros (IA)"):
             enqueue(j["id"])

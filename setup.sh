@@ -28,5 +28,9 @@ else
   echo "    curl -fsSL https://claude.ai/install.sh | bash"
   echo "  e rode 'claude' uma vez para entrar na sua conta."
 fi
+echo "→ Preparando a IA de vídeo do Mac (conversor: 60 fps com quadros criados)…"
+mkdir -p bin
+xcrun swiftc -O -swift-version 5 tools/vtenhance.swift -o bin/vtenhance 2>/dev/null \
+  && echo "✓ IA de vídeo pronta." || echo "⚠ IA de vídeo indisponível (precisa do macOS 26 ou mais novo); o resto funciona normal."
 chmod +x cortes.command
 echo "✓ Pronto. Para abrir: dois cliques em cortes.command"

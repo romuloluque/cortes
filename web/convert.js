@@ -30,7 +30,7 @@ document.head.appendChild(css);
 const MB = b => b == null ? "–" : b >= 1073741824 ? (b / 1073741824).toFixed(2).replace(".", ",") + " GB" : (b / 1048576).toFixed(1).replace(".", ",") + " MB";
 const VF = [["mp4", "MP4 (H.264)", "funciona em tudo"], ["mp4_hevc", "MP4 (HEVC)", "metade do tamanho, mesma qualidade"], ["mov", "MOV", "para edição no Mac"], ["webm", "WebM", "para web"]];
 const AF = [["mp3", "MP3"], ["m4a", "M4A (AAC)"], ["wav", "WAV (sem perda)"], ["flac", "FLAC (sem perda)"], ["opus", "OPUS"]];
-const ST = {"na fila": ["na fila", "var(--mute)"], baixando: ["baixando", "var(--acc)"], convertendo: ["convertendo", "var(--acc)"], pronto: ["pronto", "var(--good)"], erro: ["erro", "var(--bad)"]};
+const ST = {"na fila": ["na fila", "var(--mute)"], baixando: ["baixando", "var(--acc)"], convertendo: ["convertendo", "var(--acc)"], "criando quadros (IA)": ["criando quadros com IA", "var(--violet)"], pronto: ["pronto", "var(--good)"], erro: ["erro", "var(--bad)"]};
 let O = Object.assign({mode: "video", vformat: "mp4", aformat: "mp3", resolution: "original", quality: "alta", fps: "original",
   enhance: false, target_mb: "", bitrate: 192, normalize: false, mono: false}, store.get("conv", {}));
 let files = [], picked = new Set(), clipsList = null, timerC = null, active = false;
@@ -53,8 +53,8 @@ function render() {
     <div class="cvgrid">
       <div class="cvin">
         <div class="modeseg">
-          <div class="mode ${v ? "on" : ""}" onclick="Conv.set('mode','video')"><b>🎬 Vídeo</b><span>qualidade, resolução, tamanho, formato</span></div>
-          <div class="mode ${!v ? "on" : ""}" onclick="Conv.set('mode','audio')"><b>🎧 Vídeo → Áudio</b><span>MP3, M4A, WAV, FLAC, OPUS</span></div></div>
+          <div class="mode ${v ? "on" : ""}" onclick="Conv.set('mode','video')"><div class="e">${I.film}</div><b>Vídeo</b><span>qualidade, resolução, tamanho, formato</span></div>
+          <div class="mode ${!v ? "on" : ""}" onclick="Conv.set('mode','audio')"><div class="e"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0118 0v6"/><path d="M21 19a2 2 0 01-2 2h-1v-6h3zM3 19a2 2 0 002 2h1v-6H3z"/></svg></div><b>Vídeo → Áudio</b><span>MP3, M4A, WAV, FLAC, OPUS</span></div></div>
         <label class="filebtn" id="cvdrop">${I.upload}<span>Escolha ou solte arquivos aqui (pode ser vários)</span><input type="file" multiple accept="video/*,audio/*" hidden onchange="Conv.add(this.files)"></label>
         ${files.length ? `<div class="cvfiles">${files.map((f, i) => `<div class="cvf">📄<span>${esc(f.name)}</span><small class="hint">${MB(f.size)}</small><button onclick="Conv.rm(${i})">×</button></div>`).join("")}</div>` : ""}
         <label class="field">Ou cole links (um por linha)<textarea id="cvurl" rows="2" placeholder="https://youtube.com/watch?v=…">${esc(O._urls || "")}</textarea></label>
@@ -65,13 +65,15 @@ function render() {
         ${v ? `
           <div class="field">Formato${chipset("vformat", VF.map(([k, n]) => [k, n]))}<div class="hint">${VF.find(x => x[0] === O.vformat)[2]}</div></div>
           <div class="field">Resolução${chipset("resolution", [["original", "Original"], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"], ["480", "480p"]])}
-            <div class="hint">Aumentar a resolução deixa o arquivo maior, mas não cria detalhes que não existiam.</div></div>
+            <div class="hint">Acima da resolução do vídeo, só amplia: não cria detalhe novo. Ajuda em um caso: o YouTube comprime melhor vídeos enviados em 1440p/4K.</div></div>
           <div class="field">Qualidade${chipset("quality", [["maxima", "Máxima"], ["alta", "Alta"], ["equilibrada", "Equilibrada"], ["leve", "Leve"]])}</div>
           <label class="field">Ou tamanho final em MB <span class="hint">(substitui a qualidade)</span>
             <div style="display:flex;gap:6px;align-items:center"><input type="number" id="cvmb" min="1" placeholder="ex: 16" value="${esc(O.target_mb)}" style="width:110px">
             ${[["16", "WhatsApp"], ["25", "Discord"], ["50", "50 MB"]].map(([m, n]) => `<span class="chip" onclick="Conv.mb('${m}')">${n}</span>`).join("")}</div></label>
-          <div class="field">Quadros por segundo${chipset("fps", [["original", "Original"], ["30", "30"], ["60", "60"], ["24", "24"]])}</div>
-          <label class="switch"><input type="checkbox" ${O.enhance ? "checked" : ""} onchange="Conv.set('enhance',this.checked)"><i></i>Melhorar imagem (limpa ruído e dá nitidez)</label>`
+          <div class="field">Quadros por segundo${chipset("fps", [["original", "Original"], ["30", "30"], ["60", "60"], ["24", "24"]])}
+            <div class="hint">${O.fps === "60" ? "De 30 para 60: a IA do Mac cria os quadros do meio, o movimento fica mais fluido. Leva alguns minutos por minuto de vídeo." : "Para aumentar (ex.: 30 → 60) a IA do Mac cria os quadros novos."}</div></div>
+          <label class="switch"><input type="checkbox" ${O.enhance ? "checked" : ""} onchange="Conv.set('enhance',this.checked)"><i></i>Melhorar imagem</label>
+          <div class="hint" style="margin-top:-6px">Tira os quadradinhos da compressão e o ruído, depois realça as bordas. Ajuda em vídeos baixados ou muito comprimidos; não recupera detalhe que já se perdeu.</div>`
         : `
           <div class="field">Formato${chipset("aformat", AF)}</div>
           ${["mp3", "m4a", "opus"].includes(O.aformat) ? `<div class="field">Qualidade${chipset("bitrate", [[128, "128 kbps"], [192, "192 kbps"], [256, "256 kbps"], [320, "320 kbps"]])}</div>` : `<div class="hint">Sem perda: mesma qualidade do original (arquivo maior).</div>`}
@@ -89,7 +91,8 @@ async function jobs() {
   if (selecting() && $("#cvjobs")?.children.length) { timerC = setTimeout(jobs, 2000); return }
   let js = []; try { js = await api("/api/convert") } catch {}
   if (!active || !$("#cvjobs")) return;
-  const busy = js.filter(j => ["na fila", "baixando", "convertendo"].includes(j.status));
+  const RUN = ["baixando", "convertendo", "criando quadros (IA)"];
+  const busy = js.filter(j => ["na fila", ...RUN].includes(j.status));
   $("#nb-cv").textContent = busy.length || "";
   $("#cvjobs").innerHTML = js.map(j => {
     const [sn, sc] = ST[j.status] || [j.status, "var(--mute)"], ii = j.input_info || {}, oi = j.output_info || {};
@@ -97,10 +100,11 @@ async function jobs() {
       : `${(VF.find(x => x[0] === j.opts.format) || [, j.opts.format])[1]} · ${j.opts.resolution === "original" ? "resolução original" : j.opts.resolution + "p"} · ${j.opts.target_mb ? "alvo " + j.opts.target_mb + " MB" : "qualidade " + j.opts.quality}`;
     const url = j.output ? `/convert-files/${j.id}/${encodeURIComponent(j.output)}` : null;
     return `<div class="cvjob"><div style="min-width:0"><div class="t">${j.mode === "audio" ? "🎧" : "🎬"} ${esc(j.name || j.source.url || j.source.name || "arquivo")}</div>
-      <div class="m"><span class="stat" style="color:${sc}">${sn}${["baixando", "convertendo"].includes(j.status) ? " " + Math.round((j.progress || 0) * 100) + "%" : ""}</span><span>${esc(desc)}</span>
-        ${j.status === "pronto" ? `<span>${MB(ii.size)} → <b style="color:var(--text)">${MB(oi.size)}</b>${oi.width ? ` · ${oi.width}×${oi.height}` : ""}</span>` : ii.width ? `<span>original ${ii.width}×${ii.height} · ${MB(ii.size)}</span>` : ""}
+      <div class="m"><span class="stat" style="color:${sc}">${sn}${RUN.includes(j.status) ? " " + Math.round((j.progress || 0) * 100) + "%" : ""}</span><span>${esc(desc)}</span>
+        ${j.status === "pronto" ? `<span>${MB(ii.size)} → <b style="color:var(--text)">${MB(oi.size)}</b>${oi.width ? ` · ${oi.width}×${oi.height}` : ""}${oi.fps ? ` · ${oi.fps} fps` : ""}</span>` : ii.width ? `<span>original ${ii.width}×${ii.height} · ${MB(ii.size)}</span>` : ""}
+        ${(j.notes || []).map(n => `<span class="hint" style="flex-basis:100%">ℹ︎ ${esc(n)}</span>`).join("")}
         ${j.error ? `<span style="color:var(--bad)">${esc(j.error.slice(0, 200))}</span>` : ""}</div>
-      ${["baixando", "convertendo"].includes(j.status) ? `<div class="bar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>` : ""}</div>
+      ${RUN.includes(j.status) ? `<div class="bar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>` : ""}</div>
       <div class="pacts">${url ? `<a class="btn sm pri" href="${url}?dl=1">${I.dl}Baixar</a>` : ""}${j.status === "erro" ? `<button class="btn sm" onclick="Conv.retry('${j.id}')">Tentar de novo</button>` : ""}
         <button class="btn sm ghost" onclick="Conv.del('${j.id}')" title="apagar">${I.trash}</button></div></div>`;
   }).join("") || `<div class="hint">Nenhuma conversão ainda.</div>`;
