@@ -38,8 +38,69 @@ PRESETS = [
     {"name": "Gamer empolgado", "instruct": "Voz masculina brasileira, jovem, muito empolgada e enérgica, fala rápido, tom de streamer de jogos."},
     {"name": "Locutor comercial", "instruct": "Voz masculina brasileira, potente e confiante, timbre de locutor de rádio e comercial de TV, articulação impecável."},
 ]
-DESIGN_SAMPLE = ("Oi! Essa é a minha voz. Eu posso narrar qualquer história, explicar qualquer assunto "
-                 "e deixar o seu vídeo muito mais interessante. Vamos começar?")
+# amostra que vira a referência da voz: frases naturais com "ti/di/te/de" (onde o sotaque brasileiro aparece: "tchi/dji")
+DESIGN_SAMPLE = ("Oi, tudo bem? Hoje eu vou te contar uma história que parece mentira, mas é verdade. "
+                 "De dia, ninguém percebia nada de diferente... mas de noite, tudo mudava.")
+# vozes brasileiras de base (Kokoro, Apache 2.0, pronúncia pt-BR garantida): o Qwen clona e deixa natural
+BR_BASES = [
+    {"key": "pm_alex", "name": "Brasileiro (masculina)", "gender": "masculina"},
+    {"key": "pm_santa", "name": "Brasileiro grave (masculina)", "gender": "masculina"},
+    {"key": "pf_dora", "name": "Brasileira (feminina)", "gender": "feminina"},
+]
+CANDIDATES = 3          # quantas opções a pessoa escuta antes de escolher
+MAX_TRIES = 8           # tentativas para achar opções com o gênero pedido
+
+
+def pitch(path):
+    """Tom médio da voz (Hz). Masculina ~85–155, feminina ~165–260."""
+    raw = subprocess.run([config.FFMPEG, "-v", "error", "-i", str(path), "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                         capture_output=True).stdout
+    import numpy as np
+    a = np.frombuffer(raw, np.float32)
+    sr, hop, win, out = 16000, 160, 640, []
+    for i in range(0, len(a) - win, hop):
+        x = a[i:i + win]
+        if np.sqrt((x ** 2).mean()) < 0.02:
+            continue
+        x = x - x.mean()
+        c = np.correlate(x, x, "full")[win - 1:]
+        lo, hi = sr // 400, sr // 60
+        k = lo + int(np.argmax(c[lo:hi]))
+        if c[k] > 0.45 * c[0]:
+            out.append(sr / k)
+    return float(np.median(out)) if out else 0.0
+
+
+def gender_of(hz):
+    return "masculina" if 0 < hz < 160 else "feminina" if hz >= 165 else "?"
+
+
+def structure(desc):
+    """Transforma a descrição (em português) numa descrição em inglês estruturada, como o modelo de voz entende.
+    Devolve (instrução em inglês, gênero pedido ou None)."""
+    low = desc.lower()
+    g = ("masculina" if re.search(r"\b(mascul\w*|homem|rapaz|garoto|senhor|menino|narrador|locutor|apresentador)\b", low)
+         and not re.search(r"\b(femin\w*|mulher|moça|garota|senhora|menina|narradora|locutora|apresentadora)\b", low)
+         else "feminina" if re.search(r"\b(femin\w*|mulher|moça|garota|senhora|menina|narradora|locutora|apresentadora)\b", low)
+         else None)
+    try:
+        from . import ai
+        out = ai.parse_json(ai.ask_claude(
+            "Converta a descrição de voz abaixo (em português) para uma descrição em INGLÊS para um modelo de "
+            "voice design (Qwen3-TTS). Formato obrigatório, uma linha por item: 'Gender: ... Age: ... Pitch: ... "
+            "Language and accent: Brazilian Portuguese (pt-BR) from <cidade/região do Brasil citada, ou São Paulo> ... "
+            "Timbre: ... Tone and emotion: ... Pace: ... Style: ...'. Nunca use sotaque de Portugal. "
+            "Responda JSON: {\"gender\": \"male\"|\"female\"|null, \"instruct\": \"...\"}\n\nDESCRIÇÃO: " + desc,
+            "sonnet", timeout=120))
+        ins = (out.get("instruct") or "").strip()
+        g = {"male": "masculina", "female": "feminina"}.get(out.get("gender"), g)
+        if len(ins) > 20:
+            return ins, g
+    except Exception:
+        traceback.print_exc()
+    gen = {"masculina": "Gender: male. Pitch: low, masculine. ", "feminina": "Gender: female. "}.get(g, "")
+    return (gen + "Language and accent: Brazilian Portuguese (pt-BR) from São Paulo, Brazil (never European Portuguese). "
+            "Description (in Portuguese): " + desc), g
 
 
 # ---------- processo do modelo ----------
@@ -217,23 +278,92 @@ def create_designed(name, instruct, sample=None):
         raise ValueError("descreva a voz (ex.: voz feminina, jovem, animada)")
     v = {"id": "v_" + uuid.uuid4().hex[:10], "name": (name or "Voz nova").strip()[:60], "kind": "criada",
          "instruct": instruct, "sample": (sample or DESIGN_SAMPLE).strip()[:400], "status": "criando",
-         "created": time.time()}
+         "progress": 0, "created": time.time(), "candidates": []}
     _save_voice(v)
     _q.put(("design", v["id"]))
     return v
 
 
+def more_candidates(vid):
+    """Gera outras opções para a mesma descrição."""
+    with LOCK:
+        v = voice(vid)
+        if v.get("status") == "criando":
+            raise ValueError("já está gerando")
+        v.update(status="criando", progress=0)
+        _save_voice(v)
+    _q.put(("design", vid))
+
+
 def _design(vid):
+    """Gera tentativas até ter CANDIDATES opções com o gênero pedido; a pessoa escuta e escolhe."""
     v = voice(vid)
     d = VOICES / vid
     try:
-        W.call({"op": "design", "instruct": v["instruct"], "text": v["sample"], "out": str(d / "ref.wav")})
-        words = transcribe(d / "ref.wav")
-        v.update(ref_text=" ".join(w["w"] for w in words) or v["sample"], duration=round(duration(d / "ref.wav"), 1),
-                 status="pronta")
+        if not v.get("instruct_en"):
+            v["instruct_en"], v["want"] = structure(v["instruct"])
+            _save_voice(v)
+        ok, tries, old = [], 0, len(v.get("candidates") or [])
+        while len(ok) < CANDIDATES and tries < MAX_TRIES:
+            tries += 1
+            f = d / f"cand{old + tries}.wav"
+            W.call({"op": "design", "instruct": v["instruct_en"], "text": v["sample"], "out": str(f)})
+            hz = pitch(f)
+            c = {"file": f.name, "hz": round(hz), "gender": gender_of(hz)}
+            if v.get("want") and c["gender"] != v["want"]:
+                f.unlink(missing_ok=True)                 # gênero errado: descarta
+            else:
+                ok.append(c)
+            v["progress"] = min(0.99, max(len(ok) / CANDIDATES, tries / MAX_TRIES))
+            v["candidates"] = (v.get("candidates") or [])[:old] + ok
+            _save_voice(v)
+        if not v["candidates"]:
+            raise RuntimeError("o modelo não acertou o gênero pedido em %d tentativas: tente descrever de outro jeito "
+                               "ou use uma das vozes brasileiras prontas" % MAX_TRIES)
+        v.update(status="escolher", progress=1)
     except Exception as e:
+        traceback.print_exc()
         v.update(status="erro", error=str(e)[:300])
     _save_voice(v)
+
+
+def pick_candidate(vid, file):
+    """A opção escolhida vira a referência da voz."""
+    with LOCK:
+        v = voice(vid)
+        c = next((c for c in v.get("candidates") or [] if c["file"] == Path(file).name), None)
+        if not c:
+            raise ValueError("opção não encontrada")
+        d = VOICES / vid
+        shutil.copy2(d / c["file"], d / "ref.wav")
+        words = transcribe(d / "ref.wav")
+        for x in v["candidates"]:
+            (d / x["file"]).unlink(missing_ok=True)
+        v.update(ref_text=" ".join(w["w"] for w in words) or v["sample"], duration=round(duration(d / "ref.wav"), 1),
+                 status="pronta", candidates=[], hz=c["hz"], gender=c["gender"])
+        _save_voice(v)
+        return v
+
+
+def create_brazilian(key, name=None):
+    """Voz com sotaque brasileiro garantido: o Kokoro (pt-BR) fala a amostra e ela vira a referência do Qwen."""
+    base = next((b for b in BR_BASES if b["key"] == key), None)
+    if not base:
+        raise ValueError("voz base desconhecida")
+    vid = "v_" + uuid.uuid4().hex[:10]
+    d = VOICES / vid
+    d.mkdir(parents=True)
+    try:
+        W.call({"op": "kokoro", "voice": key, "text": DESIGN_SAMPLE, "out": str(d / "ref.wav")})
+    except Exception:
+        shutil.rmtree(d, ignore_errors=True)
+        raise
+    hz = pitch(d / "ref.wav")
+    v = {"id": vid, "name": (name or base["name"]).strip()[:60], "kind": "brasileira", "status": "pronta",
+         "ref_text": DESIGN_SAMPLE, "created": time.time(), "duration": round(duration(d / "ref.wav"), 1),
+         "hz": round(hz), "gender": base["gender"], "instruct": "Sotaque brasileiro garantido (base " + key + ")"}
+    _save_voice(v)
+    return v
 
 
 def create_cloned(name, src: Path, consent: bool):
@@ -267,6 +397,8 @@ def create_cloned(name, src: Path, consent: bool):
         raise
     v = {"id": vid, "name": (name or "Minha voz").strip()[:60], "kind": "clonada", "status": "pronta",
          "ref_text": " ".join(w["w"] for w in picked), "created": time.time(), "duration": round(end - start, 1)}
+    hz = pitch(d / "ref.wav")
+    v.update(hz=round(hz), gender=gender_of(hz))
     _save_voice(v)
     return v
 

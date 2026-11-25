@@ -923,7 +923,7 @@ def _sget(fn, *a):
 # --- voz ---
 @app.get("/api/voz/voices")
 def voz_voices():
-    return {"voices": voz.voices(), "presets": voz.PRESETS, "installed": voz.PY.exists()}
+    return {"voices": voz.voices(), "presets": voz.PRESETS, "bases": voz.BR_BASES, "installed": voz.PY.exists()}
 
 
 @app.post("/api/voz/voices/design")
@@ -950,6 +950,31 @@ async def _to_thread(fn, *a):
         raise HTTPException(404, "não encontrado")
     except (ValueError, RuntimeError) as e:
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/voz/voices/brasileira")
+async def voz_brazilian(body: dict):
+    return await _to_thread(voz.create_brazilian, body.get("key"), body.get("name"))
+
+
+@app.post("/api/voz/voices/{vid}/pick")
+async def voz_pick(vid: str, body: dict):
+    return await _to_thread(voz.pick_candidate, vid, body.get("file", ""))
+
+
+@app.post("/api/voz/voices/{vid}/more")
+def voz_more(vid: str):
+    _sget(voz.more_candidates, vid)
+    return {"ok": True}
+
+
+@app.get("/api/voz/voices/{vid}/cand/{name}")
+def voz_cand(vid: str, name: str):
+    _sget(voz.voice, vid)
+    f = voz.VOICES / vid / Path(name).name
+    if not f.exists() or not f.name.startswith("cand"):
+        raise HTTPException(404)
+    return FileResponse(f)
 
 
 @app.patch("/api/voz/voices/{vid}")

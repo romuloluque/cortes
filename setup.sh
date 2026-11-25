@@ -6,8 +6,8 @@ cd "$(dirname "$0")"
 [[ "$(uname -m)" == "arm64" ]] || { echo "Precisa de um Mac com chip Apple (M1 ou mais novo)."; exit 1; }
 command -v brew >/dev/null || { echo "Instale o Homebrew primeiro: https://brew.sh"; exit 1; }
 
-echo "→ Instalando ffmpeg, whisper.cpp, yt-dlp e Python 3.12…"
-brew install ffmpeg whisper-cpp yt-dlp python@3.12
+echo "→ Instalando ffmpeg, whisper.cpp, yt-dlp, espeak-ng e Python 3.12…"
+brew install ffmpeg whisper-cpp yt-dlp python@3.12 espeak-ng
 
 echo "→ Criando ambiente Python…"
 /opt/homebrew/bin/python3.12 -m venv .venv

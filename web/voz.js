@@ -38,13 +38,20 @@ async function load() {
 }
 function voiceCard(v) {
   const st = v.status || "pronta";
-  return `<div class="vcard ${O.voice === v.id ? "on" : ""}" onclick="Voz.pick('${v.id}')">
+  const kind = {clonada: "clonada", brasileira: "🇧🇷 brasileira", criada: "criada"}[v.kind] || "criada";
+  const g = v.gender ? ` · ${v.gender}` : "";
+  const cands = st === "escolher" || (st === "criando" && (v.candidates || []).length) ? `<div style="grid-column:1/-1;display:flex;flex-direction:column;gap:6px;margin-top:6px" onclick="event.stopPropagation()">
+      <div class="hint">Ouça e escolha a que ficou melhor (sotaque, timbre):</div>
+      ${(v.candidates || []).map((c, n) => `<div style="display:flex;gap:6px;align-items:center"><audio controls preload="none" src="/api/voz/voices/${v.id}/cand/${c.file}" style="height:30px;flex:1;min-width:0"></audio>
+        <span class="hint">${c.gender}</span><button class="btn sm pri" onclick="Voz.choose('${v.id}','${c.file}',this)">Usar</button></div>`).join("")}
+      ${st === "escolher" ? `<button class="btn sm ghost" onclick="Voz.more('${v.id}')">Nenhuma ficou boa: gerar outras</button>` : ""}</div>` : "";
+  return `<div class="vcard ${O.voice === v.id ? "on" : ""}" onclick="Voz.pick('${v.id}')" style="${cands ? "grid-template-columns:auto 1fr auto" : ""}">
     <div class="av">${esc(initials(v.name))}</div>
-    <div style="min-width:0"><div class="n">${esc(v.name)} <span class="hint">· ${v.kind === "clonada" ? "clonada" : "criada"}</span></div>
-      <div class="d">${st === "criando" ? "criando a voz… (1–3 min)" : st === "erro" ? `<span style="color:var(--danger)">erro: ${esc(v.error || "")}</span>` : esc(v.instruct || v.ref_text || "")}</div></div>
+    <div style="min-width:0"><div class="n">${esc(v.name)} <span class="hint">· ${kind}${g}</span></div>
+      <div class="d">${st === "criando" ? `gerando opções… ${Math.round((v.progress || 0) * 100)}%` : st === "escolher" ? "escolha uma das opções abaixo" : st === "erro" ? `<span style="color:var(--danger)">erro: ${esc(v.error || "")}</span>` : esc(v.instruct || v.ref_text || "")}</div></div>
     <div style="display:flex;gap:2px">${st === "pronta" ? `<button class="btn sm icon ghost" title="Ouvir amostra" onclick="event.stopPropagation();Voz.listen('${v.id}')">▶</button>` : ""}
       <button class="btn sm icon ghost" title="Renomear" onclick="event.stopPropagation();Voz.rename('${v.id}')">✎</button>
-      <button class="btn sm icon ghost" title="Apagar voz" onclick="event.stopPropagation();Voz.delVoice('${v.id}')">${I.trash}</button></div></div>`;
+      <button class="btn sm icon ghost" title="Apagar voz" onclick="event.stopPropagation();Voz.delVoice('${v.id}')">${I.trash}</button></div>${cands}</div>`;
 }
 function jobRow(j) {
   const run = ["na fila", "gerando", "finalizando"].includes(j.status);
@@ -85,7 +92,11 @@ function render() {
     <aside style="display:flex;flex-direction:column;gap:14px">
       <section class="surface" style="padding:14px"><div style="display:flex;align-items:center;margin-bottom:10px"><h3 style="margin:0">Vozes</h3></div>
         <div class="vlist" id="vzvoices">${V.voices.map(voiceCard).join("") || `<div class="hint">Nenhuma voz ainda.</div>`}</div></section>
-      <section class="surface" style="padding:14px"><h4 style="margin:0 0 8px">Criar voz por descrição</h4>
+      <section class="surface" style="padding:14px"><h4 style="margin:0 0 4px">🇧🇷 Vozes brasileiras prontas</h4>
+        <div class="hint" style="margin-bottom:8px">Sotaque brasileiro garantido. Fica pronta em segundos.</div>
+        <div style="display:flex;flex-direction:column;gap:6px">${(V.bases || []).map(b => `<button class="btn block" onclick="Voz.br('${b.key}',this)">${esc(b.name)}</button>`).join("")}</div></section>
+      <section class="surface" style="padding:14px"><h4 style="margin:0 0 4px">Criar voz por descrição</h4>
+        <div class="hint" style="margin-bottom:8px">A IA gera várias tentativas, descarta as que saírem com o gênero errado e mostra ${3} opções para você ouvir e escolher. Leva 3–6 min.</div>
         <div class="presets" style="margin-bottom:8px">${V.presets.map((p, i) => `<span class="chip" onclick="Voz.preset(${i})">${esc(p.name)}</span>`).join("")}</div>
         <label class="field">Nome<input id="vdname" placeholder="ex: Narrador do canal"></label>
         <label class="field" style="margin-top:8px">Como a voz deve soar<textarea id="vdins" rows="3" placeholder="gênero, idade, tom, ritmo, sotaque, emoção…"></textarea></label>
@@ -105,9 +116,9 @@ async function poll() {
   if (!active) return;
   const busy = J.some(j => ["na fila", "gerando", "finalizando"].includes(j.status)) || V.voices.some(v => v.status === "criando");
   if (busy) {
-    const before = JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => v.status)]);
+    const before = JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => [v.status, v.progress, (v.candidates || []).length])]);
     await load();
-    if (JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => v.status)]) !== before && !selecting()) {
+    if (JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => [v.status, v.progress, (v.candidates || []).length])]) !== before && !selecting()) {
       $("#vzjobs") && ($("#vzjobs").innerHTML = J.map(jobRow).join(""));
       $("#vzvoices") && ($("#vzvoices").innerHTML = V.voices.map(voiceCard).join(""));
       if (V.voices.some(v => v.status === "pronta") && $(".vz .btn.pri[disabled]")) render();
@@ -120,11 +131,21 @@ window.Voz = {route, leave,
   set(k, v) { O[k] = v; saveO() },
   pick(id) { const v = V.voices.find(x => x.id === id); if (v && (v.status || "pronta") === "pronta") { O.voice = id; saveO(); $("#vzvoices").innerHTML = V.voices.map(voiceCard).join("") } },
   listen(id) { player?.pause(); player = new Audio(`/api/voz/voices/${id}/ref.wav`); player.play() },
+  async br(key, btn) {
+    btn.disabled = true; btn.textContent = "Criando…";
+    try { const v = await postJSON("/api/voz/voices/brasileira", {key}); O.voice = v.id; saveO(); toast("Voz pronta. Ouça no ▶"); await load(); render() }
+    catch (e) { toast(e.message); btn.disabled = false }
+  },
+  async choose(id, file, btn) {
+    btn.disabled = true; btn.textContent = "…";
+    try { const v = await postJSON(`/api/voz/voices/${id}/pick`, {file}); O.voice = v.id; saveO(); toast("Voz escolhida"); await load(); render() } catch (e) { toast(e.message); btn.disabled = false }
+  },
+  async more(id) { try { await postJSON(`/api/voz/voices/${id}/more`); toast("Gerando outras opções…"); await load(); render(); poll() } catch (e) { toast(e.message) } },
   preset(i) { const p = V.presets[i]; $("#vdname").value = p.name; $("#vdins").value = p.instruct },
   async design() {
     const name = $("#vdname").value.trim(), ins = $("#vdins").value.trim();
     if (ins.length < 8) return toast("Descreva como a voz deve soar");
-    try { await postJSON("/api/voz/voices/design", {name, instruct: ins}); toast("Criando a voz… leva de 1 a 3 minutos"); await load(); render(); poll() } catch (e) { toast(e.message) }
+    try { await postJSON("/api/voz/voices/design", {name, instruct: ins}); toast("Gerando as opções… leva de 3 a 6 minutos"); await load(); render(); poll() } catch (e) { toast(e.message) }
   },
   async clone(btn) {
     const f = $("#vcfile").files[0];

@@ -21,6 +21,7 @@ IDLE = int(os.environ.get("VOZ_IDLE", "600"))
 MODELS = {
     "base": os.environ.get("VOZ_MODEL_BASE", "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"),
     "design": os.environ.get("VOZ_MODEL_DESIGN", "mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-bf16"),
+    "kokoro": "mlx-community/Kokoro-82M-bf16",     # vozes brasileiras (pronúncia pt-BR pelo espeak): viram referência
 }
 _loaded = {"kind": None, "model": None}
 _real_stdout = sys.stdout
@@ -80,6 +81,11 @@ def handle(req):
         m = model("design")
         a = gen(m, req["text"], language=req.get("language", "Portuguese"), instruct=req["instruct"])
         sr = m.sample_rate
+    elif op == "kokoro":
+        m = model("kokoro")
+        a = np.concatenate([np.array(x.audio, dtype=np.float32) for x in
+                            m.generate(text=req["text"], voice=req["voice"], lang_code="p", speed=float(req.get("speed", 1)))])
+        sr = 24000
     elif op == "speak":
         m = model("base")
         chunks = split_text(req["text"])
