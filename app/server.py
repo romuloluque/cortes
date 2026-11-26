@@ -1050,6 +1050,23 @@ def voz_ref(vid: str):
     return FileResponse(voz.VOICES / vid / "ref.wav")
 
 
+@app.get("/api/voz/pronuncias")
+def voz_pron():
+    return voz.pronunciations()
+
+
+@app.put("/api/voz/pronuncias")
+def voz_pron_save(body: dict):
+    return voz.save_pronunciations(body)
+
+
+@app.post("/api/voz/texto")
+def voz_texto(body: dict):
+    """Como o texto vai ser falado (prévia da conversão de números, siglas e pronúncias)."""
+    from . import texto
+    return {"spoken": texto.normalize(body.get("text", ""), voz.pronunciations())}
+
+
 @app.get("/api/voz/jobs")
 def voz_jobs():
     return list(reversed(voz.jobs()))

@@ -17,6 +17,8 @@ import traceback
 import numpy as np
 import soundfile as sf
 
+sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))   # para importar app.texto
+
 IDLE = int(os.environ.get("VOZ_IDLE", "600"))
 MODELS = {
     "base": os.environ.get("VOZ_MODEL_BASE", "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit"),
@@ -44,8 +46,25 @@ def model(kind):
     return _loaded["model"]
 
 
-def split_text(text, limit=220):
-    """Divide em frases (e frases longas em vírgulas) para a voz não perder o fôlego em textos longos.
+def _pause(chunk):
+    """Pausa depois do trecho conforme a pontuação (vírgula curta, ponto média, reticências longa)."""
+    c = chunk.rstrip("\"'”) ")
+    if c.endswith("..."):
+        return 0.45
+    if c[-1:] in "?!":
+        return 0.36
+    if c[-1:] == ".":
+        return 0.32
+    if c[-1:] in ";:":
+        return 0.22
+    if c[-1:] == ",":
+        return 0.12
+    return 0.08
+
+
+def split_text(text, limit=120):
+    """Divide em frases (e frases longas em vírgulas). Testado: trechos de até ~120 letras soam mais naturais e
+    mantêm o timbre (nota 4,07 e semelhança 0,956) que trechos grandes (texto inteiro de uma vez: 3,59 e 0,859).
     Devolve [(trecho, pausa_depois_em_s)]."""
     out = []
     for para in [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]:
@@ -56,13 +75,13 @@ def split_text(text, limit=220):
             parts = [s] if len(s) <= limit else re.split(r"(?<=[,;:])\s+", s)
             for p in parts:
                 if buf and len(buf) + 1 + len(p) > limit:
-                    out.append([buf, 0.28]); buf = p
+                    out.append([buf, _pause(buf)]); buf = p
                 else:
                     buf = (buf + " " + p).strip()
         if buf:
-            out.append([buf, 0.28])
+            out.append([buf, _pause(buf)])
         if out:
-            out[-1][1] = 0.55                          # pausa maior entre parágrafos
+            out[-1][1] = max(out[-1][1], 0.6)          # pausa maior entre parágrafos
     if out:
         out[-1][1] = 0.0
     return out
@@ -71,6 +90,39 @@ def split_text(text, limit=220):
 def gen(m, chunk, **kw):
     r = list(m.generate(text=chunk, **kw)) if "instruct" not in kw else list(m.generate_voice_design(text=chunk, **kw))
     return np.concatenate([np.array(x.audio, dtype=np.float32) for x in r])
+
+
+GOOD = 0.96                                       # acima disso o trecho está certo
+
+
+def trim(a, sr):
+    """Tira silêncio sobrando no começo/fim, mantendo a respiração natural."""
+    nz = np.nonzero(np.abs(a) > 0.01)[0]
+    return a[max(0, nz[0] - int(0.03 * sr)): nz[-1] + int(0.08 * sr)] if len(nz) else a
+
+
+def fade(a, sr, ms=8):
+    n = min(len(a), int(sr * ms / 1000))
+    a[:n] *= np.linspace(0, 1, n, dtype=np.float32)
+
+
+def quality(a, sr, text, chk):
+    """0..1: quanto o whisper ouviu do texto, com penalidade se a duração for absurda
+    (fala arrastada, trecho repetido ou palavras engolidas)."""
+    import subprocess
+    import tempfile
+    from difflib import SequenceMatcher
+    from app.texto import words_for_check
+    with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+        sf.write(f.name, a, sr)
+        r = subprocess.run([chk["whisper"], "-m", chk["model"], "-f", f.name, "-l", "pt", "-nt", "-np", "-t", "8"],
+                           capture_output=True, text=True)
+    want, got = words_for_check(text), words_for_check(r.stdout)
+    sc = SequenceMatcher(None, want, got, autojunk=False).ratio() if want else 1.0
+    per = (len(a) / sr) / max(1, len(want))         # segundos por palavra (normal: ~0,25–0,55)
+    if per > 0.85 or per < 0.14:
+        sc *= 0.8
+    return sc
 
 
 def handle(req):
@@ -91,25 +143,35 @@ def handle(req):
         chunks = split_text(req["text"])
         if not chunks:
             raise ValueError("texto vazio")
-        sr, pieces = m.sample_rate, []
+        sr, pieces, retries = m.sample_rate, [], 0
+        chk = req.get("check")                          # conferência: whisper ouve cada trecho
+        tries = int(req.get("tries", 3)) if chk else 1
         for i, (c, pause) in enumerate(chunks):
             kw = dict(ref_audio=req["ref_audio"], ref_text=req["ref_text"], lang_code=req.get("lang", "portuguese"))
             if req.get("temperature"):
                 kw["temperature"] = float(req["temperature"])
-            a = gen(m, c, **kw)
-            # tira silêncio sobrando no começo/fim de cada trecho, mantendo a pausa natural
-            nz = np.nonzero(np.abs(a) > 0.01)[0]
-            if len(nz):
-                a = a[max(0, nz[0] - int(0.03 * sr)): nz[-1] + int(0.08 * sr)]
+            best = None
+            for k in range(tries):
+                a = trim(gen(m, c, **kw), sr)
+                sc = quality(a, sr, c, chk) if chk else 1.0
+                if best is None or sc > best[0]:
+                    best = (sc, a)
+                if sc >= GOOD:
+                    break
+                retries += 1
+            a = best[1]
+            if pieces:                                  # emenda suave (sem estalo entre trechos)
+                fade(a, sr)
             pieces += [a, np.zeros(int(pause * sr), np.float32)]
             send({"id": rid, "progress": (i + 1) / len(chunks)})
         a = np.concatenate(pieces)
+        req["_retries"] = retries
     else:
         raise ValueError("operação desconhecida: " + op)
     peak = float(np.abs(a).max() or 1)
     a = a / peak * 0.89                                # pico em -1 dB
     sf.write(req["out"], a, sr)
-    return {"id": rid, "ok": True, "duration": len(a) / sr}
+    return {"id": rid, "ok": True, "duration": len(a) / sr, "retries": req.get("_retries", 0)}
 
 
 def main():

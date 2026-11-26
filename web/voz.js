@@ -31,8 +31,10 @@ async function route() {
   $("#main").innerHTML = `<div class="wrap"><div class="hint">Carregando…</div></div>`;
   await load(); render(); poll();
 }
+let PR = {};
 async function load() {
   try { V = await api("/api/voz/voices") } catch {}
+  try { PR = await api("/api/voz/pronuncias") } catch {}
   try { J = await api("/api/voz/jobs") } catch {}
   if (!V.voices.find(v => v.id === O.voice && v.status === "pronta")) O.voice = (V.voices.find(v => v.status === "pronta") || {}).id || null;
 }
@@ -84,7 +86,9 @@ function render() {
           <span class="hint" id="vzcount">${O.text.length} letras · ~${dur(s)} de áudio · gera em ~${eta(s * 3 + 20)}</span>
           <span style="flex:1"></span>
           <label class="hint" style="display:flex;gap:6px;align-items:center">Velocidade <select id="vzspeed" onchange="Voz.set('speed',+this.value)">${[0.85, 0.9, 1, 1.1, 1.2, 1.3].map(x => `<option value="${x}" ${O.speed == x ? "selected" : ""}>${x}×</option>`).join("")}</select></label>
+          <button class="btn ghost" onclick="Voz.spoken()" title="Mostra números, datas e siglas já escritos como vão ser falados">Ver como vai ser falado</button>
           <button class="btn pri" onclick="Voz.go()" ${ready.length ? "" : "disabled"}>${I.spark}Gerar narração</button></div>
+        <div id="vzspoken" class="hint" style="margin-top:8px;display:none;white-space:pre-wrap;background:var(--surface-2);padding:10px;border-radius:10px"></div>
         ${ready.length ? "" : `<div class="hint" style="margin-top:8px">Crie uma voz ao lado primeiro (leva 1–3 minutos, uma vez só).</div>`}
       </section>
       <div><h3 style="margin:6px 0 10px">Narrações</h3><div style="display:flex;flex-direction:column;gap:8px" id="vzjobs">${J.map(jobRow).join("") || `<div class="hint">Nenhuma narração ainda.</div>`}</div></div>
@@ -101,6 +105,10 @@ function render() {
         <label class="field">Nome<input id="vdname" placeholder="ex: Narrador do canal"></label>
         <label class="field" style="margin-top:8px">Como a voz deve soar<textarea id="vdins" rows="3" placeholder="gênero, idade, tom, ritmo, sotaque, emoção…"></textarea></label>
         <button class="btn block" style="margin-top:10px" onclick="Voz.design()">${I.spark}Criar voz</button></section>
+      <section class="surface" style="padding:14px"><h4 style="margin:0 0 4px">Pronúncias</h4>
+        <div class="hint" style="margin-bottom:8px">Ensine como falar nomes, marcas e gírias. Vale para todas as narrações.</div>
+        <div id="vzpron" style="display:flex;flex-direction:column;gap:6px">${Object.entries(PR).map(([k, v]) => `<div style="display:grid;grid-template-columns:1fr auto 1fr auto;gap:6px;align-items:center"><span style="font-size:13px">${esc(k)}</span><span class="hint">→</span><span style="font-size:13px">${esc(v)}</span><button class="btn sm icon ghost" onclick="Voz.rmPron('${esc(k).replace(/'/g, "\\'")}')">×</button></div>`).join("") || `<div class="hint">Nenhuma ainda. Ex.: Nando → Nândo · Ragnarök → Rágnarok</div>`}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-top:8px"><input id="prk" placeholder="escrito"><input id="prv" placeholder="falado"><button class="btn sm" onclick="Voz.addPron()">Adicionar</button></div></section>
       <section class="surface" style="padding:14px"><h4 style="margin:0 0 4px">Clonar uma voz</h4>
         <div class="hint" style="margin-bottom:8px">Envie de 10 s a 1 min de áudio ou vídeo com a pessoa falando sozinha, sem música. O app escolhe o melhor trecho.</div>
         <label class="field">Nome<input id="vcname" placeholder="ex: Minha voz"></label>
@@ -141,6 +149,16 @@ window.Voz = {route, leave,
     try { const v = await postJSON(`/api/voz/voices/${id}/pick`, {file}); O.voice = v.id; saveO(); toast("Voz escolhida"); await load(); render() } catch (e) { toast(e.message); btn.disabled = false }
   },
   async more(id) { try { await postJSON(`/api/voz/voices/${id}/more`); toast("Gerando outras opções…"); await load(); render(); poll() } catch (e) { toast(e.message) } },
+  async spoken() {
+    const t = $("#vztext").value.trim(); if (!t) return toast("Escreva o texto");
+    const r = await postJSON("/api/voz/texto", {text: t}); const el = $("#vzspoken"); el.style.display = "block";
+    el.innerHTML = "<b>Como a voz vai ler:</b>\n" + esc(r.spoken);
+  },
+  async addPron() {
+    const k = $("#prk").value.trim(), v = $("#prv").value.trim(); if (!k || !v) return toast("Preencha os dois campos");
+    PR[k] = v; PR = await api("/api/voz/pronuncias", {method: "PUT", body: JSON.stringify(PR)}); render(); toast("Pronúncia salva");
+  },
+  async rmPron(k) { delete PR[k]; PR = await api("/api/voz/pronuncias", {method: "PUT", body: JSON.stringify(PR)}); render() },
   preset(i) { const p = V.presets[i]; $("#vdname").value = p.name; $("#vdins").value = p.instruct },
   async design() {
     const name = $("#vdname").value.trim(), ins = $("#vdins").value.trim();

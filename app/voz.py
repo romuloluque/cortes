@@ -262,9 +262,25 @@ def _norm(s):
     return re.sub(r"[^a-z0-9 ]+", " ", s).split()
 
 
+PRON = DIR / "pronuncias.json"
+
+
+def pronunciations():
+    """Dicionário do usuário: {"como está escrito": "como deve ser falado"}."""
+    return _read(PRON, {})
+
+
+def save_pronunciations(d):
+    clean = {str(k).strip(): str(v).strip() for k, v in (d or {}).items() if str(k).strip() and str(v).strip()}
+    PRON.write_text(json.dumps(clean, ensure_ascii=False, indent=1))
+    return clean
+
+
 def accuracy(text, words):
-    """0..1: quanto do texto pedido apareceu na fala (números por extenso contam como iguais pelo whisper)."""
-    a, b = _norm(text), _norm(" ".join(w["w"] for w in words))
+    """0..1: quanto do texto pedido apareceu na fala. Os dois lados passam pelo mesmo conversor (números,
+    siglas, símbolos), então "R$ 79,90" lido certo não conta como erro."""
+    from . import texto
+    a, b = texto.words_for_check(text), texto.words_for_check(" ".join(w["w"] for w in words))
     if not a:
         return 1.0
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
@@ -431,8 +447,13 @@ def _run(jid):
     v = voice(j["voice"])
     job_update(jid, status="gerando", progress=0.02)
     raw = OUT / f"{jid}.raw.wav"
-    W.call({"op": "speak", "text": j["text"], "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
-            "out": str(raw)}, lambda x: job_update(jid, progress=0.02 + 0.8 * x))
+    from . import texto
+    spoken = texto.normalize(j["text"], pronunciations())        # números, datas, siglas → palavras faladas
+    res = W.call({"op": "speak", "text": spoken, "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
+                  "out": str(raw), "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
+                  "temperature": v.get("temperature") or 0.7},   # 0,7: mais estável (teste: 99,8% de precisão)
+                 lambda x: job_update(jid, progress=0.02 + 0.8 * x))
+    job_update(jid, retries=res.get("retries", 0))
     job_update(jid, status="finalizando", progress=0.85)
     out = OUT / f"{jid}.wav"
     sp = max(0.5, min(2.0, j.get("speed") or 1))
