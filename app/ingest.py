@@ -41,22 +41,75 @@ def video_title(url: str) -> str:
     return out.strip().splitlines()[-1] if out.strip() else url
 
 
-def _stream(cmd, pattern, on_progress):
-    """Roda um comando e chama on_progress(0..1) a cada porcentagem que ele imprimir."""
+class Stalled(RuntimeError):
+    pass
+
+
+def _stream(cmd, pattern, on_progress, watch=None, stall=120, poll=None):
+    """Roda um comando e chama on_progress(0..1) a cada porcentagem que ele imprimir.
+    watch: função que devolve quantos bytes já foram gravados. Se não crescer por `stall` segundos, mata o
+    processo e levanta Stalled (antes, um link do YouTube que caía deixava o download parado para sempre).
+    poll: função chamada a cada 2 s (ex.: progresso estimado pelo tamanho do arquivo)."""
+    import threading
+    import time
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
-    tail = []
+    tail, state = [], {"stalled": False}
+
+    def watchdog():
+        last, t = -1, time.time()
+        while p.poll() is None:
+            time.sleep(2)
+            n = watch() if watch else 0
+            if poll:
+                try:
+                    poll(n)
+                except Exception:
+                    pass
+            if n != last:
+                last, t = n, time.time()
+            elif watch and time.time() - t > stall:
+                state["stalled"] = True
+                p.kill()
+                for c in _children(p.pid):            # o ffmpeg que o yt-dlp abriu também
+                    subprocess.run(["kill", "-9", str(c)], capture_output=True)
+                return
+    threading.Thread(target=watchdog, daemon=True).start()
     for line in p.stdout:
         tail = (tail + [line])[-30:]
         m = re.search(pattern, line)
         if m and on_progress:
             on_progress(min(1.0, float(m.group(1)) / 100))
     p.wait()
+    if state["stalled"]:
+        raise Stalled(f"o download ficou {stall} s parado")
     if p.returncode != 0:
         raise RuntimeError(f"{Path(cmd[0]).name} falhou:\n{''.join(tail)[-2000:]}")
 
 
-def download(url: str, pdir: Path, on_progress=None, section=None):
-    """Baixa até 1080p (vídeo e áudio separados; o progresso soma os dois)."""
+def _children(pid):
+    r = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True)
+    out = [int(x) for x in r.stdout.split()]
+    return out + [g for c in out for g in _children(c)]
+
+
+FMT = "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b"
+
+
+def _fmt_info(url):
+    """(kbit/s, tamanho aproximado em bytes) do formato que vai ser baixado."""
+    try:
+        out = run([config.YTDLP, "--no-warnings", "--no-playlist", "-f", FMT, "--print", "%(tbr)s %(filesize_approx)s", url])
+        kb, sz = (out.strip().splitlines()[-1].split() + ["NA"])[:2]
+        return (float(kb) if kb != "NA" else None), (int(float(sz)) if sz not in ("NA", "None") else None)
+    except Exception:
+        return None, None
+
+
+def download(url: str, pdir: Path, on_progress=None, section=None, tries=3):
+    """Baixa até 1080p (vídeo e áudio separados; o progresso soma os dois).
+    Trecho: baixa o vídeo inteiro com várias conexões (~20 MB/s) e corta no Mac em segundos. Baixar só o trecho
+    obriga o ffmpeg a usar 1 conexão, que o YouTube limita (~170 KB/s: horas). Esse modo lento só é usado se
+    faltar espaço em disco para o vídeo inteiro. Se travar ou cair, tenta de novo com um link novo."""
     part = {"n": 0, "last": 0.0}
 
     def prog(x):
@@ -66,19 +119,52 @@ def download(url: str, pdir: Path, on_progress=None, section=None):
         if on_progress:
             on_progress(min(1.0, x * 0.95 if part["n"] == 0 else 0.95 + x * 0.05))
 
-    extra = []
-    if section:                                   # baixa só o trecho pedido
+    def written():
+        return sum(f.stat().st_size for f in pdir.glob("source.*") if f.exists())
+
+    extra, poll, trim_after = ["-N", "8"], None, None   # 8 pedaços ao mesmo tempo
+    if section:
         a, b = section
-        extra = ["--download-sections", f"*{a:.0f}-{b:.0f}" if b else f"*{a:.0f}-inf"]
-    _stream([config.YTDLP, "--no-warnings", "--no-playlist", "--newline", *extra,
-             "--progress-template", "download:PCT %(progress._percent_str)s",
-             "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b",
-             "--merge-output-format", "mp4", "-o", str(pdir / "source.%(ext)s"), url],
-            r"PCT\s+([\d.]+)%", prog)
+        kbps, size = _fmt_info(url)
+        free = shutil.disk_usage(pdir).free
+        if size and size * 1.15 + 3e9 < free:      # cabe o vídeo inteiro: baixa rápido e corta depois
+            trim_after = (a, b)
+        else:                                      # pouco espaço: só o trecho, pelo ffmpeg (lento)
+            extra = ["--download-sections", f"*{a:.0f}-{b:.0f}" if b else f"*{a:.0f}-inf",
+                     # se a conexão cair, o ffmpeg reconecta; se não voltar em 30 s, dá erro em vez de travar
+                     "--downloader-args", "ffmpeg_i:-reconnect 1 -reconnect_streamed 1 -reconnect_on_network_error 1 "
+                                          "-reconnect_delay_max 20 -rw_timeout 30000000"]
+            if kbps and b:                         # o ffmpeg não informa %: estima pelo tamanho gravado
+                est = kbps * 1000 / 8 * (b - a)
+                poll = lambda n: on_progress and n and on_progress(min(0.97, n / est))
+    mode = "trecho" if section and not trim_after else "inteiro"
+    mf = pdir / ".download-mode"
+    if mf.exists() and mf.read_text() != mode:     # sobra de outro modo não pode ser continuada
+        for f in pdir.glob("source.*"):
+            f.unlink(missing_ok=True)
+    mf.write_text(mode)
+    last_err = None
+    for attempt in range(tries):
+        if section and not trim_after:            # trecho pelo ffmpeg não continua de onde parou: recomeça limpo
+            for f in pdir.glob("source.*"):        # (download completo o yt-dlp continua sozinho do .part)
+                f.unlink(missing_ok=True)
+        try:
+            _stream([config.YTDLP, "--no-warnings", "--no-playlist", "--newline", *extra,
+                     "--progress-template", "download:PCT %(progress._percent_str)s",
+                     "-f", FMT, "--merge-output-format", "mp4", "-o", str(pdir / "source.%(ext)s"), url],
+                    r"PCT\s+([\d.]+)%", prog, watch=written, stall=120, poll=poll)
+            break
+        except RuntimeError as e:                 # Stalled ou erro de rede: tenta de novo com link novo
+            last_err = e
+            print(f"download falhou (tentativa {attempt + 1}/{tries}):", str(e)[:200])
+    else:
+        raise RuntimeError(f"o download falhou {tries} vezes: {last_err}")
     if not (pdir / "source.mp4").exists():
         src = next(f for f in pdir.glob("source.*") if not f.name.endswith((".part", ".ytdl")))
         run([config.FFMPEG, "-v", "error", "-y", "-i", str(src), "-c", "copy", str(pdir / "source.mp4")])
         src.unlink()
+    if trim_after:
+        trim_source(pdir, *trim_after)
 
 
 def parse_time(txt) -> float | None:
