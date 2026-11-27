@@ -1,5 +1,6 @@
 .venv/
 .venv-voz/
+.venv-nota/
 models/
 data/
 __pycache__/

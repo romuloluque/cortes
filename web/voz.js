@@ -57,7 +57,7 @@ function voiceCard(v) {
   return `<div class="vcard ${O.voice === v.id ? "on" : ""}" onclick="Voz.pick('${v.id}')" style="${cands ? "grid-template-columns:auto 1fr auto" : ""}">
     <div class="av">${esc(initials(v.name))}</div>
     <div style="min-width:0"><div class="n">${esc(v.name)} <span class="hint">· ${kind}${g}</span></div>
-      <div class="d">${st === "criando" ? `gerando opções… ${Math.round((v.progress || 0) * 100)}%` : st === "escolher" ? "escolha uma das opções abaixo" : st === "erro" ? `<span style="color:var(--danger)">erro: ${esc(v.error || "")}</span>` : esc(v.instruct || v.ref_text || "")}</div></div>
+      <div class="d">${st === "criando" ? `${esc(v.step || "gerando opções")}… ${Math.round((v.progress || 0) * 100)}%` : st === "escolher" ? "escolha uma das opções abaixo" : st === "erro" ? `<span style="color:var(--danger)">erro: ${esc(v.error || "")}</span>` : (v.ref_pick && v.ref_pick.tested > 1 ? `<span title="O app gerou uma frase de teste com cada trecho e ficou com o mais natural e parecido">melhor de ${v.ref_pick.tested} trechos testados · </span>` : "") + esc(v.instruct || v.ref_text || "")}</div></div>
     <div style="display:flex;gap:2px">${st === "pronta" ? `<button class="btn sm icon ghost" title="Ouvir amostra" data-listen="${v.id}" onclick="event.stopPropagation();Voz.listen('${v.id}')">${playingId === v.id ? "⏸" : "▶"}</button>` : ""}
       <button class="btn sm icon ghost" title="Renomear" onclick="event.stopPropagation();Voz.rename('${v.id}')">✎</button>
       <button class="btn sm icon ghost" title="Apagar voz" onclick="event.stopPropagation();Voz.delVoice('${v.id}')">${I.trash}</button></div>${cands}</div>`;
@@ -186,8 +186,8 @@ window.Voz = {route, leave,
     if (!f) return toast("Escolha um arquivo de áudio ou vídeo");
     if (!$("#vcok").checked) return toast("Confirme que a voz é sua ou que você tem autorização");
     const fd = new FormData(); fd.append("file", f); fd.append("name", $("#vcname").value.trim() || "Minha voz"); fd.append("consent", "1");
-    btn.disabled = true; btn.textContent = "Analisando o áudio…";
-    try { const v = await api("/api/voz/voices/clone", {method: "POST", body: fd}); O.voice = v.id; saveO(); toast("Voz clonada"); await load(); render() }
+    btn.disabled = true; btn.textContent = "Enviando…";
+    try { await api("/api/voz/voices/clone", {method: "POST", body: fd}); toast("Testando os melhores trechos do áudio… leva 1 a 2 min"); await load(); render(); poll() }
     catch (e) { toast(e.message); btn.disabled = false; btn.innerHTML = `${I.upload}Clonar` }
   },
   async rename(id) {

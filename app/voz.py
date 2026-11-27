@@ -424,36 +424,211 @@ def pick_ref(words, lo=6.0, hi=15.0, gap=1.2):
     return picked
 
 
+NOTA_PY = config.ROOT / ".venv-nota" / "bin" / "python"
+NOTA = config.ROOT / "app" / "nota.py"
+CLONE_TEST = ("Hoje eu vou te contar uma história curiosa. Ninguém esperava o que aconteceu naquela noite, "
+              "mas depois disso tudo mudou.")
+CLONE_CANDS = 4                                           # trechos testados de verdade (cada um ~15–25 s)
+
+
+def windows(words, lo=6.0, hi=15.0, gap=1.2):
+    """Todos os trechos possíveis de referência: frases inteiras, 6–15 s, sem pausa longa no meio."""
+    end_s = lambda w: w["w"].rstrip().endswith((".", "!", "?", "…"))
+    starts = [0] + [i + 1 for i, w in enumerate(words[:-1]) if end_s(w)]
+    out = []
+    for i in starts:                                      # de cada começo de frase, o fim mais perto de ~10,5 s
+        best = None
+        for k in range(i, len(words)):
+            if k > i and words[k]["s"] - words[k - 1]["e"] > gap:
+                break
+            d = words[k]["e"] - words[i]["s"]
+            if d > hi:
+                break
+            if d >= lo and end_s(words[k]) and (best is None or abs(d - 10.5) < best[0]):
+                best = (abs(d - 10.5), k)
+        if best:
+            out.append((i, best[1]))
+    if len(out) > 240:                                    # áudio muito longo: amostra espalhada
+        out = out[::len(out) // 240 + 1]
+    return out
+
+
+def _pcm(path, sr=24000):
+    import numpy as np
+    raw = subprocess.run([config.FFMPEG, "-v", "error", "-i", str(path), "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+                         capture_output=True).stdout
+    return np.frombuffer(raw, np.float32)
+
+
+def _pitch_arr(a, sr=24000):
+    import numpy as np
+    hop, win, out = int(sr * 0.01), int(sr * 0.04), []
+    lo, hi = sr // 400, sr // 60
+    for i in range(0, len(a) - win, hop * 2):
+        x = a[i:i + win]
+        if np.sqrt((x ** 2).mean()) < 0.02:
+            continue
+        x = x - x.mean()
+        c = np.correlate(x, x, "full")[win - 1:]
+        k = lo + int(np.argmax(c[lo:hi]))
+        if c[k] > 0.45 * c[0]:
+            out.append(sr / k)
+    return np.array(out)
+
+
+def audio_check(a, sr, s, e):
+    """Medidas rápidas do som de um trecho (sem IA): ruído de fundo, estouro e tom médio."""
+    import numpy as np
+    x = a[int(s * sr):int(e * sr)]
+    fr = int(sr * 0.02)
+    rms = np.sqrt((x[:len(x) // fr * fr].reshape(-1, fr) ** 2).mean(1) + 1e-12)
+    snr = 20 * np.log10(np.percentile(rms, 90) / max(np.percentile(rms, 10), 1e-5))
+    f0 = _pitch_arr(x, sr)
+    return {"snr": round(float(snr), 1), "clip": round(float((np.abs(x) > 0.985).mean()), 5),
+            "f0": float(np.median(f0)) if len(f0) else 0.0}
+
+
+def rank_quick(cands):
+    """Nota rápida: som limpo, sem estouro e no tom da voz principal (tom muito diferente da mediana dos trechos
+    = provavelmente outra pessoa falando)."""
+    import numpy as np
+    f0s = [c["f0"] for c in cands if c["f0"]]
+    f0_main = float(np.median(f0s)) if f0s else 0.0
+    for c in cands:
+        dev = abs(12 * np.log2(c["f0"] / f0_main)) if c["f0"] and f0_main else 6.0
+        c["semitons"] = round(float(dev), 2)
+        c["score"] = round(min(c["snr"], 45) - 4 * dev - 2000 * c["clip"], 2)
+    cands.sort(key=lambda c: -c["score"])
+
+
 def create_cloned(name, src: Path, consent: bool):
-    """Clona a voz de um áudio/vídeo. Usa até 15 s de fala limpa como referência."""
+    """Clona a voz de um áudio/vídeo. Vai para a fila (1–2 min): o app testa os melhores trechos do áudio e fica
+    com o que gera a voz mais natural e mais parecida com a do arquivo inteiro."""
     if not consent:
         raise ValueError("confirme que a voz é sua ou que você tem autorização da pessoa")
     vid = "v_" + uuid.uuid4().hex[:10]
     d = VOICES / vid
     d.mkdir(parents=True)
+    shutil.copy2(src, d / ("src" + (src.suffix[:6] or ".bin")))
+    v = {"id": vid, "name": (name or "Minha voz").strip()[:60], "kind": "clonada", "status": "criando",
+         "progress": 0.02, "step": "preparando o áudio", "created": time.time()}
+    _save_voice(v)
+    _q.put(("clone", vid))
+    return v
+
+
+def _clone(vid):
+    import numpy as np
+    v = voice(vid)
+    d = VOICES / vid
+
+    def step(txt, prog):
+        v.update(step=txt, progress=prog)
+        _save_voice(v)
     try:
+        src = next(d.glob("src.*"))
         full = d / "full.wav"
         _ff("-i", str(src), "-vn", "-ac", "1", "-ar", "24000",
             "-af", "highpass=f=70,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5", str(full))
+        step("ouvindo o áudio inteiro", 0.06)
         words = transcribe(full)
         if len(words) < 4:
             raise ValueError("não achei fala nesse áudio (precisa de pelo menos 5 segundos de alguém falando)")
-        picked = pick_ref(words)
-        start, end = picked[0]["s"], picked[-1]["e"]
-        k = words.index(picked[-1])                      # não deixa entrar o começo da palavra seguinte
-        nxt = words[k + 1]["s"] - 0.03 if k + 1 < len(words) else end + 0.35
-        start, end = max(0, start - 0.1), max(end + 0.05, min(end + 0.35, nxt))
-        _ff("-ss", f"{start:.2f}", "-to", f"{end:.2f}", "-i", str(full), "-c:a", "pcm_s16le", str(d / "ref.wav"))
-        full.unlink(missing_ok=True)
-    except Exception:
-        shutil.rmtree(d, ignore_errors=True)
-        raise
-    v = {"id": vid, "name": (name or "Minha voz").strip()[:60], "kind": "clonada", "status": "pronta",
-         "ref_text": " ".join(w["w"] for w in picked), "created": time.time(), "duration": round(end - start, 1)}
-    hz = pitch(d / "ref.wav")
-    v.update(hz=round(hz), gender=gender_of(hz))
+        a, sr = _pcm(full), 24000
+
+        def bounds(i, k):
+            s0, e0 = words[i]["s"], words[k]["e"]
+            nxt = words[k + 1]["s"] - 0.03 if k + 1 < len(words) else e0 + 0.35
+            return max(0, s0 - 0.1), max(e0 + 0.05, min(e0 + 0.35, nxt))
+
+        # 1) nota rápida do som de todos os trechos possíveis; fica com os melhores que não se sobrepõem
+        cands = []
+        for i, k in windows(words):
+            s0, e0 = bounds(i, k)
+            c = audio_check(a, sr, s0, e0)
+            c.update(i=i, k=k, s=round(s0, 2), e=round(e0, 2))
+            cands.append(c)
+        if not cands:                                     # áudio sem pontuação/curto: comportamento antigo
+            picked = pick_ref(words)
+            i, k = words.index(picked[0]), words.index(picked[-1])
+            s0, e0 = bounds(i, k)
+            cands = [dict(audio_check(a, sr, s0, e0), i=i, k=k, s=round(s0, 2), e=round(e0, 2))]
+        rank_quick(cands)
+        top = []
+        for c in cands:
+            if all(c["e"] <= t["s"] or c["s"] >= t["e"] for t in top):
+                top.append(c)
+            if len(top) == CLONE_CANDS:
+                break
+        for n, c in enumerate(top):
+            c["file"] = f"try{n + 1}.wav"
+            c["text"] = " ".join(w["w"] for w in words[c["i"]:c["k"] + 1])
+            _ff("-ss", f"{c['s']:.2f}", "-to", f"{c['e']:.2f}", "-i", str(full), "-c:a", "pcm_s16le", str(d / c["file"]))
+
+        # 2) voz do arquivo inteiro: pedaços de ~8 s espalhados (até 10) para comparar a semelhança
+        target, t0 = [], None
+        segs = []
+        for w in words:
+            t0 = w["s"] if t0 is None else t0
+            if w["e"] - t0 >= 8:
+                segs.append((t0, w["e"])); t0 = None
+        segs = segs or [(words[0]["s"], words[-1]["e"])]
+        for n, (s0, e0) in enumerate(segs[::max(1, len(segs) // 10)][:10]):
+            f = d / f"tgt{n}.wav"
+            _ff("-ss", f"{s0:.2f}", "-to", f"{e0:.2f}", "-i", str(full), "-c:a", "pcm_s16le", str(f))
+            target.append(str(f))
+
+        # 3) testa de verdade: gera a mesma frase com cada trecho e mede acerto, semelhança e naturalidade
+        if len(top) > 1:
+            step(f"testando {len(top)} trechos do áudio", 0.15)
+            res = W.call({"op": "clone_test", "text": CLONE_TEST, "target": target,
+                          "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
+                          "refs": [{"audio": str(d / c["file"]), "text": c["text"], "out": str(d / ("test-" + c["file"]))}
+                                   for c in top]},
+                         lambda x: step(f"testando {len(top)} trechos do áudio", 0.15 + 0.7 * x))["results"]
+            for c, r in zip(top, res):
+                c.update(r)
+            step("dando nota de naturalidade", 0.88)
+            mos = naturalness([str(d / ("test-" + c["file"])) for c in top])
+            for c in top:
+                c["mos"] = mos.get(str(d / ("test-" + c["file"])))
+            top_sim = max(c["sim"] for c in top)
+            for c in top:
+                # naturalidade (1..5 → 0..1) menos o quanto a voz se afasta da mais parecida, em escala ABSOLUTA
+                # (0,01 de semelhança a menos ≈ 0,2 ponto de naturalidade). Normalizar pela faixa entre os candidatos
+                # transformava diferenças de 0,001 (ruído) em 0..1 e decidia sozinho. Fala errada pesa muito.
+                nat = ((c["mos"] if c["mos"] is not None else 3) - 1) / 4
+                noise = max(0.0, 30 - c["snr"]) * 0.01           # referência com ruído de fundo: risco de clonar o ruído
+                c["final"] = round((nat - 5 * (top_sim - c["sim"]) - noise) * min(1, c["acc"]) ** 3, 4)
+            best = max(top, key=lambda c: c["final"])
+        else:
+            best = top[0]
+        shutil.copy2(d / best["file"], d / "ref.wav")
+        v.update(status="pronta", progress=1, step=None, ref_text=best["text"], duration=round(best["e"] - best["s"], 1),
+                 ref_pick={"tested": len(top), "chosen": best["file"],
+                           "trechos": [{k: c.get(k) for k in ("s", "e", "text", "snr", "semitons", "acc", "heard", "sim",
+                                                              "mos", "final", "file")} for c in top]})
+        hz = pitch(d / "ref.wav")
+        v.update(hz=round(hz), gender=gender_of(hz))
+    except Exception as e:
+        traceback.print_exc()
+        v.update(status="erro", error=str(e)[:300])
+    finally:
+        for f in list(d.glob("tgt*.wav")) + list(d.glob("src.*")) + [d / "full.wav"]:
+            f.unlink(missing_ok=True)
     _save_voice(v)
-    return v
+
+
+def naturalness(files):
+    """Nota UTMOS (1–5) de cada arquivo; {} se o ambiente .venv-nota não estiver instalado."""
+    if not NOTA_PY.exists() or not files:
+        return {}
+    try:
+        r = subprocess.run([str(NOTA_PY), str(NOTA), *files], capture_output=True, text=True, timeout=600)
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        traceback.print_exc()
+        return {}
 
 
 # ---------- narração ----------
@@ -511,7 +686,7 @@ def _loop():
     while True:
         kind, xid = _q.get()
         try:
-            _design(xid) if kind == "design" else _run(xid)
+            {"design": _design, "clone": _clone}.get(kind, _run)(xid)
         except Exception as e:
             traceback.print_exc()
             if kind == "speak":
@@ -522,7 +697,7 @@ def start():
     threading.Thread(target=_loop, daemon=True).start()
     for v in voices():
         if v.get("status") == "criando":
-            _q.put(("design", v["id"]))
+            _q.put(("clone" if v.get("kind") == "clonada" else "design", v["id"]))
     for j in jobs():
         if j["status"] in ("na fila", "gerando", "finalizando"):
             _q.put(("speak", j["id"]))

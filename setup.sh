@@ -20,6 +20,13 @@ echo "→ Instalando a narração por IA (Qwen3-TTS no Mac)…"
 .venv-voz/bin/pip install -q -r requirements-voz.txt
 echo "  (os modelos de voz, ~2 GB, baixam sozinhos no primeiro uso)"
 
+echo "→ Instalando a nota de naturalidade (escolhe o melhor trecho ao clonar uma voz)…"
+/opt/homebrew/bin/python3.12 -m venv .venv-nota
+.venv-nota/bin/pip install -q --upgrade pip
+.venv-nota/bin/pip install -q -r requirements-nota.txt
+.venv-nota/bin/python -c "import torch; torch.hub.load('tarepan/SpeechMOS:v1.2.0', 'utmos22_strong', trust_repo=True)" >/dev/null 2>&1 \
+  && echo "✓ Nota de naturalidade pronta." || echo "⚠ Nota de naturalidade indisponível; a clonagem escolhe só pela semelhança."
+
 echo "→ Baixando modelos (~580 MB)…"
 mkdir -p models data/projects
 [[ -f models/ggml-large-v3-turbo-q5_0.bin ]] || curl -L --progress-bar -o models/ggml-large-v3-turbo-q5_0.bin \

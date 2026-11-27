@@ -181,6 +181,28 @@ def handle(req):
             send({"id": rid, "progress": (i + 1) / len(chunks)})
         a = np.concatenate(pieces)
         req["_retries"], req["_issues"] = retries, issues
+    elif op == "clone_test":
+        # testa cada trecho candidato como referência: gera a mesma frase, confere o que foi falado (whisper) e mede
+        # a semelhança da voz gerada com a voz do arquivo inteiro (codificador de voz do próprio Qwen3)
+        import mlx.core as mx
+        m = model("base")
+
+        def emb(path):
+            a, r = sf.read(path, dtype="float32")
+            e = np.array(m.extract_speaker_embedding(mx.array(a if a.ndim == 1 else a.mean(1)), r)).reshape(-1)
+            return e / (np.linalg.norm(e) or 1)
+        target = np.mean([emb(f) for f in req["target"]], axis=0)
+        target /= np.linalg.norm(target) or 1
+        out, chk, n = [], req.get("check"), len(req["refs"])
+        for i, ref in enumerate(req["refs"]):
+            kw = dict(ref_audio=ref["audio"], ref_text=ref["text"], lang_code="portuguese", temperature=0.7)
+            a = trim(gen(m, req["text"], **kw), m.sample_rate)
+            sf.write(ref["out"], a / (float(np.abs(a).max()) or 1) * 0.89, m.sample_rate)
+            acc, heard = quality(a, m.sample_rate, req["text"], chk) if chk else (1.0, "")
+            out.append({"acc": round(acc, 3), "heard": heard, "sim": round(float(emb(ref["out"]) @ target), 4),
+                        "ref_sim": round(float(emb(ref["audio"]) @ target), 4)})
+            send({"id": rid, "progress": (i + 1) / n})
+        return {"id": rid, "ok": True, "results": out}
     else:
         raise ValueError("operação desconhecida: " + op)
     peak = float(np.abs(a).max() or 1)
