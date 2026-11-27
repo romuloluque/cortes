@@ -65,11 +65,16 @@ function voiceCard(v) {
 function jobRow(j) {
   const run = ["na fila", "gerando", "finalizando"].includes(j.status);
   const v = V.voices.find(x => x.id === j.voice);
-  const acc = j.accuracy != null ? (j.accuracy >= 0.93 ? `<span style="color:var(--success)">✓ conferido (${Math.round(j.accuracy * 100)}%)</span>` : `<span style="color:var(--warning, var(--orange))">⚠ revise: a fala bateu ${Math.round(j.accuracy * 100)}% com o texto</span>`) : "";
+  const df = j.diff || [];
+  const acc = j.accuracy == null ? "" : (j.diff ? !df.length : j.accuracy >= 0.999)
+    ? `<span style="color:var(--success)">✓ 100% igual ao texto</span>`
+    : `<span style="color:var(--warning, var(--orange))">⚠ ${df.length ? `${df.length} ${df.length > 1 ? "pontos diferentes" : "ponto diferente"} do texto` : `a fala bateu ${Math.round(j.accuracy * 100)}% com o texto`}</span>`;
+  const dl = df.length ? `<div class="hint" style="margin-top:6px;font-size:12.5px">${df.slice(0, 8).map(d => `escrito <b>${esc(d.want || "—")}</b> → ouvido <b>${esc(d.got || "(faltou)")}</b>`).join(" · ")}${df.length > 8 ? " …" : ""}
+      <button class="btn sm ghost" style="margin-left:6px" onclick="Voz.redo('${j.id}')">Gerar de novo</button></div>` : "";
   return `<div class="njob"><div style="min-width:0"><div class="t">${esc(j.title)}</div>
     <div class="m"><span>${esc(v ? v.name : "voz apagada")}</span>${j.duration ? `<span>${dur(j.duration)}</span>` : ""}<span>${ago(j.created)}</span>
       ${run ? `<b style="color:var(--accent-text)">${j.status} ${Math.round((j.progress || 0) * 100)}%</b>` : ""}${acc}
-      ${j.status === "erro" ? `<span style="color:var(--danger)">${esc(j.error || "erro")}</span>` : ""}</div>
+      ${j.status === "erro" ? `<span style="color:var(--danger)">${esc(j.error || "erro")}</span>` : ""}</div>${dl}
     ${run ? `<div class="pbar"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>` : ""}
     ${j.file ? `<audio controls preload="none" src="/voz-files/${j.file}"></audio>` : ""}</div>
     <div style="display:flex;flex-direction:column;gap:6px">${j.file ? `<a class="btn sm" href="/voz-files/${j.file}?dl=1">${I.dl}Baixar</a>
@@ -195,6 +200,10 @@ window.Voz = {route, leave,
     if (!text) return toast("Escreva o texto");
     if (!O.voice) return toast("Escolha uma voz");
     try { await postJSON("/api/voz/jobs", {text, voice: O.voice, speed: O.speed}); toast("Gerando a narração…"); await load(); render(); poll() } catch (e) { toast(e.message) }
+  },
+  async redo(id) {
+    const j = J.find(x => x.id === id); if (!j) return;
+    try { await postJSON("/api/voz/jobs", {text: j.text, voice: j.voice, speed: j.speed}); toast("Gerando de novo…"); await load(); render(); poll() } catch (e) { toast(e.message) }
   },
   reuse(id) { const j = J.find(x => x.id === id); if (!j) return; O.text = j.text; O.voice = j.voice; saveO(); render(); $("#vztext").focus() },
   async delJob(id) { await api(`/api/voz/jobs/${id}`, {method: "DELETE"}); await load(); render() },

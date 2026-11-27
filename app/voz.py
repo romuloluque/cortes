@@ -286,6 +286,14 @@ def accuracy(text, words):
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
+def differences(text, words):
+    """Onde a fala saiu diferente do texto: [{"want": "pia", "got": "arpia"}] (vazio = 100% igual)."""
+    from . import texto
+    a, b = texto.words_for_check(text), texto.words_for_check(" ".join(w["w"] for w in words))
+    return [{"want": " ".join(a[i1:i2]), "got": " ".join(b[j1:j2])}
+            for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op != "equal"]
+
+
 # ---------- vozes novas ----------
 def create_designed(name, instruct, sample=None):
     """Cria uma voz a partir de uma descrição (vai para a fila: leva 1–3 min). A amostra vira a referência."""
@@ -382,6 +390,40 @@ def create_brazilian(key, name=None):
     return v
 
 
+def pick_ref(words, lo=6.0, hi=15.0, gap=1.2):
+    """Trecho de referência para clonar: frases INTEIRAS (começa depois de um ponto e termina num ponto).
+    Se a referência termina no meio da frase ("…e o mar"), o modelo continua a partir dela e o fim vaza
+    para o começo da fala ("Pia" saía "arpia"). Prefere 8–13 s, sem pausa longa no meio."""
+    end_s = lambda w: w["w"].rstrip().endswith((".", "!", "?", "…"))
+    end_c = lambda w: w["w"].rstrip().endswith((".", "!", "?", "…", ",", ";", ":"))
+    starts = [0] + [i + 1 for i, w in enumerate(words[:-1]) if end_s(w)]
+    for ok_end in (end_s, end_c):
+        best = None
+        for i in starts:
+            for k in range(i, len(words)):
+                if k > i and words[k]["s"] - words[k - 1]["e"] > gap:
+                    break
+                d = words[k]["e"] - words[i]["s"]
+                if d > hi:
+                    break
+                if d >= lo and ok_end(words[k]):
+                    score = abs(d - 10.5)
+                    if best is None or score < best[0]:
+                        best = (score, i, k)
+        if best:
+            return words[best[1]:best[2] + 1]
+    # sem pontuação nenhuma: o pedaço contínuo mais longo até 15 s (comportamento antigo)
+    start, end, picked = words[0]["s"], words[0]["e"], [words[0]]
+    for w in words[1:]:
+        if w["e"] - start > 14 or w["s"] - end > gap:
+            if end - start >= lo:
+                break
+            start, picked = w["s"], []
+        picked.append(w)
+        end = w["e"]
+    return picked
+
+
 def create_cloned(name, src: Path, consent: bool):
     """Clona a voz de um áudio/vídeo. Usa até 15 s de fala limpa como referência."""
     if not consent:
@@ -396,16 +438,11 @@ def create_cloned(name, src: Path, consent: bool):
         words = transcribe(full)
         if len(words) < 4:
             raise ValueError("não achei fala nesse áudio (precisa de pelo menos 5 segundos de alguém falando)")
-        # escolhe frases inteiras até ~12 s, sem pausas longas no meio
-        start, end, picked = words[0]["s"], words[0]["e"], [words[0]]
-        for w in words[1:]:
-            if w["e"] - start > 14 or w["s"] - end > 1.2:
-                if end - start >= 6:
-                    break
-                start, picked = w["s"], []
-            picked.append(w)
-            end = w["e"]
-        start, end = max(0, start - 0.1), end + 0.25
+        picked = pick_ref(words)
+        start, end = picked[0]["s"], picked[-1]["e"]
+        k = words.index(picked[-1])                      # não deixa entrar o começo da palavra seguinte
+        nxt = words[k + 1]["s"] - 0.03 if k + 1 < len(words) else end + 0.35
+        start, end = max(0, start - 0.1), max(end + 0.05, min(end + 0.35, nxt))
         _ff("-ss", f"{start:.2f}", "-to", f"{end:.2f}", "-i", str(full), "-c:a", "pcm_s16le", str(d / "ref.wav"))
         full.unlink(missing_ok=True)
     except Exception:
@@ -453,7 +490,7 @@ def _run(jid):
                   "out": str(raw), "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
                   "temperature": v.get("temperature") or 0.7},   # 0,7: mais estável (teste: 99,8% de precisão)
                  lambda x: job_update(jid, progress=0.02 + 0.8 * x))
-    job_update(jid, retries=res.get("retries", 0))
+    job_update(jid, retries=res.get("retries", 0), issues=res.get("issues", []))
     job_update(jid, status="finalizando", progress=0.85)
     out = OUT / f"{jid}.wav"
     sp = max(0.5, min(2.0, j.get("speed") or 1))
@@ -463,7 +500,7 @@ def _run(jid):
     words = transcribe(out)
     (OUT / f"{jid}.json").write_text(json.dumps(words, ensure_ascii=False))
     job_update(jid, status="pronto", progress=1, file=out.name, duration=duration(out),
-               accuracy=round(accuracy(j["text"], words), 3), done=time.time())
+               accuracy=round(accuracy(j["text"], words), 3), diff=differences(j["text"], words), done=time.time())
 
 
 def words_of(jid):

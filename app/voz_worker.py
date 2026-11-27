@@ -92,7 +92,7 @@ def gen(m, chunk, **kw):
     return np.concatenate([np.array(x.audio, dtype=np.float32) for x in r])
 
 
-GOOD = 0.96                                       # acima disso o trecho está certo
+GOOD = 1.0                                        # só aceita de primeira se o whisper ouviu o texto INTEIRO, palavra por palavra
 
 
 def trim(a, sr):
@@ -122,7 +122,7 @@ def quality(a, sr, text, chk):
     per = (len(a) / sr) / max(1, len(want))         # segundos por palavra (normal: ~0,25–0,55)
     if per > 0.85 or per < 0.14:
         sc *= 0.8
-    return sc
+    return sc, " ".join(r.stdout.split())
 
 
 def handle(req):
@@ -143,35 +143,50 @@ def handle(req):
         chunks = split_text(req["text"])
         if not chunks:
             raise ValueError("texto vazio")
-        sr, pieces, retries = m.sample_rate, [], 0
+        sr, pieces, retries, issues = m.sample_rate, [], 0, []
         chk = req.get("check")                          # conferência: whisper ouve cada trecho
-        tries = int(req.get("tries", 3)) if chk else 1
+        tries = int(req.get("tries", 5)) if chk else 1
         for i, (c, pause) in enumerate(chunks):
             kw = dict(ref_audio=req["ref_audio"], ref_text=req["ref_text"], lang_code=req.get("lang", "portuguese"))
             if req.get("temperature"):
                 kw["temperature"] = float(req["temperature"])
-            best = None
-            for k in range(tries):
-                a = trim(gen(m, c, **kw), sr)
-                sc = quality(a, sr, c, chk) if chk else 1.0
-                if best is None or sc > best[0]:
-                    best = (sc, a)
-                if sc >= GOOD:
-                    break
-                retries += 1
+            def attempt(text, n):
+                nonlocal retries
+                best = None
+                for k in range(n):
+                    a = trim(gen(m, text, **kw), sr)
+                    sc, heard = quality(a, sr, text, chk) if chk else (1.0, text)
+                    if best is None or sc > best[0]:
+                        best = (sc, a, heard)
+                    if sc >= GOOD:
+                        break
+                    retries += 1
+                return best
+            best = attempt(c, tries)
+            parts = re.split(r"(?<=[,;:])\s+", c)
+            if best[0] < GOOD and len(parts) > 1:
+                # ainda errado: gera por partes menores (entre vírgulas), que o modelo erra menos
+                subs = [attempt(x, 3) for x in parts]
+                gap = np.zeros(int(0.12 * sr), np.float32)
+                joined = np.concatenate([y for b in subs for y in (b[1], gap)][:-1])
+                sc = sum(b[0] * len(x) for b, x in zip(subs, parts)) / sum(len(x) for x in parts)
+                if sc > best[0]:
+                    best = (sc, joined, " ".join(b[2] for b in subs))
+            if best[0] < GOOD:
+                issues.append({"text": c, "heard": best[2], "score": round(best[0], 3)})
             a = best[1]
             if pieces:                                  # emenda suave (sem estalo entre trechos)
                 fade(a, sr)
             pieces += [a, np.zeros(int(pause * sr), np.float32)]
             send({"id": rid, "progress": (i + 1) / len(chunks)})
         a = np.concatenate(pieces)
-        req["_retries"] = retries
+        req["_retries"], req["_issues"] = retries, issues
     else:
         raise ValueError("operação desconhecida: " + op)
     peak = float(np.abs(a).max() or 1)
     a = a / peak * 0.89                                # pico em -1 dB
     sf.write(req["out"], a, sr)
-    return {"id": rid, "ok": True, "duration": len(a) / sr, "retries": req.get("_retries", 0)}
+    return {"id": rid, "ok": True, "duration": len(a) / sr, "retries": req.get("_retries", 0), "issues": req.get("_issues", [])}
 
 
 def main():
