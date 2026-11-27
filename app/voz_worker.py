@@ -185,6 +185,56 @@ def check_batch(items, sr, chk, wild=()):
     return out
 
 
+def dtw_times(a, sr, chk):
+    """Instante de cada palavra falada (whisper com DTW, bem mais preciso que os tempos normais). → [(palavra, s)]"""
+    import subprocess
+    import tempfile
+    model = chk["model"]
+    dtw = "large.v3.turbo" if "turbo" in model else "large.v3"
+    with tempfile.TemporaryDirectory() as d:
+        sf.write(f"{d}/a.wav", a, sr)
+        r = subprocess.run([chk["whisper"], "-m", model, "-f", f"{d}/a.wav", "-l", "pt", "-ojf", "-of", f"{d}/w",
+                            "-t", "8", "-np", "-nfa", "-dtw", dtw], capture_output=True)
+        if r.returncode:
+            return []
+        raw = json.load(open(f"{d}/w.json"))
+    out = []
+    for seg in raw.get("transcription", []):
+        for t in seg.get("tokens", []):
+            x = t["text"]
+            if x.startswith(("[_", "<|")):
+                continue
+            if x.startswith(" ") or not out:
+                out.append([x.strip(), t.get("t_dtw", -1) / 100])
+            else:
+                out[-1][0] += x
+    return [(w, t) for w, t in out if w and t >= 0]
+
+
+def _rms10(a, sr):
+    fr = int(0.01 * sr)
+    n = len(a) // fr
+    return np.sqrt((a[:n * fr].reshape(-1, fr) ** 2).mean(1) + 1e-12)
+
+
+def cut_point(a, sr, t1, t2):
+    """Onde abrir um corte entre duas palavras (instantes t1 < t2): no meio do silêncio entre elas, ou no ponto
+    mais baixo. → (corte_s, silêncio_que_já_existe_s)"""
+    r = _rms10(a, sr)
+    thr = max(0.002, float(np.abs(a).max()) * 0.006)    # ~ −44 dB do pico: o que soa como silêncio
+    lo, hi = int(max(0, min(t1, t2)) * 100), int(max(t1, t2) * 100) + 1
+    lo, hi = max(0, min(lo, len(r) - 1)), max(1, min(hi, len(r)))
+    k = lo + int(np.argmin(r[lo:hi])) if hi > lo else lo
+    if r[k] >= thr:
+        return k / 100 + 0.005, 0.0
+    q0 = q1 = k
+    while q0 > 0 and r[q0 - 1] < thr:
+        q0 -= 1
+    while q1 < len(r) - 1 and r[q1 + 1] < thr:
+        q1 += 1
+    return (q0 + q1 + 1) / 200, (q1 + 1 - q0) / 100
+
+
 def handle(req):
     rid, op = req["id"], req["op"]
     if op == "ping":
@@ -203,18 +253,22 @@ def handle(req):
         # segmentos vêm dos comandos do texto ([pausa 2], [devagar]…): pausas viram silêncio exato e cada trecho
         # falado devolve onde começa/termina, para o app aplicar velocidade e volume só nele
         segs = req.get("segments") or [{"text": req["text"]}]
-        plan = []                                       # [(seg_index, chunk, pausa_depois)] ou (seg_index, None, pausa)
+        # FALA CONTÍNUA: os comandos ([pausa 2], [devagar]…) não quebram a geração. O texto é falado de uma vez, com a
+        # entonação ligada entre as frases, e depois os comandos viram cortes no silêncio entre as palavras certas.
+        # (Gerar cada pedaço separado soava robótico: cada frase saía com entonação de frase solta.)
+        from app.texto import words_for_check
+        seg_text = {si: sg["text"].strip() for si, sg in enumerate(segs) if "pause" not in sg and sg["text"].strip()}
+        if not seg_text:
+            raise ValueError("texto vazio")
+        full = " ".join(seg_text[si] for si in sorted(seg_text))
+        events, nw = [], 0                              # (palavra onde acontece, "pause"/"text", seg, duração)
         for si, sg in enumerate(segs):
             if "pause" in sg:
-                plan.append((si, None, float(sg["pause"])))
-                continue
-            ch = split_text(sg["text"])
-            if ch and si < len(segs) - 1:
-                # emenda com o segmento seguinte: pausa da pontuação; antes de um [pausa N] o comando manda sozinho
-                ch[-1][1] = 0.0 if "pause" in segs[si + 1] else _pause(ch[-1][0])
-            plan += [(si, c, pz) for c, pz in ch]
-        if not any(c for _, c, _ in plan):
-            raise ValueError("texto vazio")
+                events.append((nw, "pause", si, float(sg["pause"])))
+            elif si in seg_text:
+                events.append((nw, "text", si, 0.0))
+                nw += len(words_for_check(seg_text[si]))
+        plan = [(0, c, pz) for c, pz in split_text(full)]
         sr, pieces, retries, issues = m.sample_rate, [], 0, []
         chk = req.get("check")                          # conferência: whisper ouve cada trecho
         tries = int(req.get("tries", 5)) if chk else 1
@@ -262,24 +316,64 @@ def handle(req):
                 issues.append({"text": c, "heard": best[2], "score": round(best[0], 3)})
             made[n] = best[1]
 
-        regions, pos = [], 0
-        for n, (si, c, pause) in enumerate(plan):
-            start = pos
-            if c is not None:
-                a = made[n]
-                if pieces:                              # emenda suave (sem estalo entre trechos)
-                    fade(a, sr)
-                pieces.append(a)
-                pos += len(a)
-            z = int(pause * sr)
-            pieces.append(np.zeros(z, np.float32))
-            pos += z
-            kind = "pause" if c is None else "speech"
-            if regions and regions[-1]["seg"] == si and regions[-1]["kind"] == kind:
-                regions[-1]["e"] = pos
-            else:
-                regions.append({"seg": si, "kind": kind, "s": start, "e": pos})
+        pieces = []
+        for n, (_, c, pz) in enumerate(plan):
+            x = made[n]
+            if pieces:                                  # emenda suave (sem estalo entre trechos)
+                fade(x, sr)
+            pieces += [x, np.zeros(int(pz * sr), np.float32)]
         a = np.concatenate(pieces)
+        # onde cada palavra pedida foi falada (só precisa se algum comando cai no meio do texto)
+        inner = [e for e in events if 0 < e[0] < nw]
+        pos = {}
+        if inner:
+            from difflib import SequenceMatcher
+            want = words_for_check(full)
+            got, own = [], []
+            dt = dtw_times(a, sr, chk) if chk else []
+            for k, (w, _) in enumerate(dt):
+                for y in words_for_check(w):
+                    got.append(y); own.append(k)
+            for op, i1, i2, j1, j2 in SequenceMatcher(None, want, got, autojunk=False).get_opcodes():
+                if op in ("equal", "replace"):
+                    for i, j in zip(range(i1, i2), range(j1, j1 + min(i2 - i1, j2 - j1))):
+                        pos.setdefault(i, dt[own[j]][1])
+            known = sorted(pos)                         # palavra sem tempo: interpola pelas vizinhas
+            total = len(a) / sr
+            for i in range(nw):
+                if i not in pos:
+                    lo = max([k for k in known if k < i], default=None)
+                    hi = min([k for k in known if k > i], default=None)
+                    t_lo, i_lo = (pos[lo], lo) if lo is not None else (0.0, -1)
+                    t_hi, i_hi = (pos[hi], hi) if hi is not None else (total, nw)
+                    pos[i] = t_lo + (t_hi - t_lo) * (i - i_lo) / max(1, i_hi - i_lo)
+
+        def cut_at(b):
+            if b <= 0:
+                return 0.0, 0.0
+            if b >= nw:
+                return len(a) / sr, 0.0
+            return cut_point(a, sr, pos[b - 1], pos[b])
+
+        out, regions, opos, last, cur = [], [], 0, 0, None
+        for b, kind, si, dur in events:
+            t, have = cut_at(b)
+            i = max(last, int(t * sr))
+            if i > last:                                # fala até o corte (pertence ao segmento atual)
+                out.append(a[last:i])
+                regions.append({"seg": cur if cur is not None else si, "kind": "speech", "s": opos, "e": opos + i - last})
+                opos += i - last; last = i
+            if kind == "pause":                         # completa o silêncio que já existe até a duração pedida
+                z = int(max(0.0, dur - have) * sr)
+                out.append(np.zeros(z, np.float32))
+                regions.append({"seg": si, "kind": "pause", "s": opos, "e": opos + z})
+                opos += z
+            else:
+                cur = si
+        if last < len(a):
+            out.append(a[last:])
+            regions.append({"seg": cur if cur is not None else 0, "kind": "speech", "s": opos, "e": opos + len(a) - last})
+        a = np.concatenate(out)
         req["_retries"], req["_issues"] = retries, issues
         req["_regions"] = [{"seg": r["seg"], "kind": r["kind"], "s": r["s"] / sr, "e": r["e"] / sr} for r in regions]
     elif op == "clone_test":
