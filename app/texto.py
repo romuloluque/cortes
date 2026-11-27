@@ -166,7 +166,14 @@ def words_for_check(text):
     """Palavras sem acento/pontuação para comparar o pedido com o que o whisper ouviu."""
     t = unicodedata.normalize("NFKD", normalize(text).lower())
     t = "".join(c for c in t if not unicodedata.combining(c))
-    return re.sub(r"[^a-z ]+", " ", t.replace("-", " ")).split()
+    out = []
+    for w in re.sub(r"[^a-z ]+", " ", t.replace("-", " ")).split():
+        out += SAME.get(w, [w])
+    return out
+
+
+# formas faladas que o whisper escreve por extenso ("pra" → "para"): os dois lados viram a mesma coisa
+SAME = {"pra": ["para"], "pras": ["para", "as"], "pro": ["para", "o"], "pros": ["para", "os"], "ta": ["esta"]}
 
 
 WILD = "zzpronzz"                                   # marca de "nome com pronúncia própria" na conferência
