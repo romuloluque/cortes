@@ -25,7 +25,14 @@ const saveO = () => store.set("voz", O);
 const initials = n => (n || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 const secs = t => (t || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean).length / 2.6;   // ~2,6 palavras por segundo
 
-function leave() { active = false; clearTimeout(timer) }
+let player, playingId = null;
+const playIcons = () => $$("[data-listen]").forEach(b => { const on = b.dataset.listen === playingId; b.textContent = on ? "⏸" : "▶"; b.title = on ? "Pausar amostra" : "Ouvir amostra" });
+const stopAll = except => { $$("audio").forEach(a => a !== except && a.pause()); if (player && player !== except) player.pause() };
+// tocar um áudio pausa os outros (amostras, opções de voz, narrações)
+document.addEventListener("play", e => { if (e.target.tagName === "AUDIO") stopAll(e.target) }, true);
+// não redesenha uma lista enquanto um áudio dela está tocando (redesenhar cortaria o som)
+const playingIn = el => !!el && [...el.querySelectorAll("audio")].some(a => !a.paused);
+function leave() { active = false; clearTimeout(timer); stopAll() }
 async function route() {
   active = true; document.title = "Narração · Cortes";
   $("#main").innerHTML = `<div class="wrap"><div class="hint">Carregando…</div></div>`;
@@ -51,7 +58,7 @@ function voiceCard(v) {
     <div class="av">${esc(initials(v.name))}</div>
     <div style="min-width:0"><div class="n">${esc(v.name)} <span class="hint">· ${kind}${g}</span></div>
       <div class="d">${st === "criando" ? `gerando opções… ${Math.round((v.progress || 0) * 100)}%` : st === "escolher" ? "escolha uma das opções abaixo" : st === "erro" ? `<span style="color:var(--danger)">erro: ${esc(v.error || "")}</span>` : esc(v.instruct || v.ref_text || "")}</div></div>
-    <div style="display:flex;gap:2px">${st === "pronta" ? `<button class="btn sm icon ghost" title="Ouvir amostra" onclick="event.stopPropagation();Voz.listen('${v.id}')">▶</button>` : ""}
+    <div style="display:flex;gap:2px">${st === "pronta" ? `<button class="btn sm icon ghost" title="Ouvir amostra" data-listen="${v.id}" onclick="event.stopPropagation();Voz.listen('${v.id}')">${playingId === v.id ? "⏸" : "▶"}</button>` : ""}
       <button class="btn sm icon ghost" title="Renomear" onclick="event.stopPropagation();Voz.rename('${v.id}')">✎</button>
       <button class="btn sm icon ghost" title="Apagar voz" onclick="event.stopPropagation();Voz.delVoice('${v.id}')">${I.trash}</button></div>${cands}</div>`;
 }
@@ -127,18 +134,22 @@ async function poll() {
     const before = JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => [v.status, v.progress, (v.candidates || []).length])]);
     await load();
     if (JSON.stringify([J.map(j => [j.status, j.progress]), V.voices.map(v => [v.status, v.progress, (v.candidates || []).length])]) !== before && !selecting()) {
-      $("#vzjobs") && ($("#vzjobs").innerHTML = J.map(jobRow).join(""));
-      $("#vzvoices") && ($("#vzvoices").innerHTML = V.voices.map(voiceCard).join(""));
+      $("#vzjobs") && !playingIn($("#vzjobs")) && ($("#vzjobs").innerHTML = J.map(jobRow).join(""));
+      $("#vzvoices") && !playingIn($("#vzvoices")) && ($("#vzvoices").innerHTML = V.voices.map(voiceCard).join(""));
       if (V.voices.some(v => v.status === "pronta") && $(".vz .btn.pri[disabled]")) render();
     }
   }
   timer = setTimeout(poll, busy ? 1500 : 4000);
 }
-let player;
 window.Voz = {route, leave,
   set(k, v) { O[k] = v; saveO() },
   pick(id) { const v = V.voices.find(x => x.id === id); if (v && (v.status || "pronta") === "pronta") { O.voice = id; saveO(); $("#vzvoices").innerHTML = V.voices.map(voiceCard).join("") } },
-  listen(id) { player?.pause(); player = new Audio(`/api/voz/voices/${id}/ref.wav`); player.play() },
+  listen(id) {
+    if (playingId === id) { player?.pause(); return }          // mesmo botão: pausa
+    stopAll(); const a = new Audio(`/api/voz/voices/${id}/ref.wav`); player = a; playingId = id;
+    a.onpause = a.onended = () => { if (player === a) { playingId = null; playIcons() } };
+    a.play().catch(() => { if (player === a) { playingId = null; playIcons() } }); playIcons();
+  },
   async br(key, btn) {
     btn.disabled = true; btn.textContent = "Criando…";
     try { const v = await postJSON("/api/voz/voices/brasileira", {key}); O.voice = v.id; saveO(); toast("Voz pronta. Ouça no ▶"); await load(); render() }
