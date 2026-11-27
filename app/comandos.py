@@ -41,7 +41,8 @@ def parse(text):
         if chunk.strip():
             say = PRON.sub(lambda m: m.group(2), chunk)
             wr = PRON.sub(lambda m: m.group(1), chunk)
-            segs.append({"text": say, "written": wr, "speed": speed, "gain": gain})
+            prons = [(m.group(2), m.group(1)) for m in PRON.finditer(chunk)]   # (falado, escrito)
+            segs.append({"text": say, "written": wr, "speed": speed, "gain": gain, "prons": prons})
 
     for m in CMD.finditer(text):
         add(text[pos:m.start()])

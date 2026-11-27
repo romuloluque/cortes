@@ -167,3 +167,35 @@ def words_for_check(text):
     t = unicodedata.normalize("NFKD", normalize(text).lower())
     t = "".join(c for c in t if not unicodedata.combining(c))
     return re.sub(r"[^a-z ]+", " ", t.replace("-", " ")).split()
+
+
+WILD = "zzpronzz"                                   # marca de "nome com pronúncia própria" na conferência
+
+
+def _mark_wild(words, phrases):
+    """Troca cada sequência de palavras de `phrases` por uma marca WILD. → (palavras, mapa nova→[originais])"""
+    seqs = sorted({tuple(p) for p in phrases if p}, key=len, reverse=True)
+    out, mp, i = [], [], 0
+    while i < len(words):
+        for s in seqs:
+            if tuple(words[i:i + len(s)]) == s:
+                out.append(WILD); mp.append(list(range(i, i + len(s)))); i += len(s)
+                break
+        else:
+            out.append(words[i]); mp.append([i]); i += 1
+    return out, mp
+
+
+def compare_ops(want, got, wild=()):
+    """Alinha palavras pedidas × ouvidas. Nomes com pronúncia própria (wild: frases, ex. "gê tê ó á", "Tônhi") aceitam
+    qualquer grafia do whisper ("GTOA", "Tony"), desde que algo tenha sido falado ali (1 a 4 palavras por nome).
+    → [(op, [índices originais em want], j1, j2)] com op "equal", "wild" (aceito) ou o erro do SequenceMatcher."""
+    from difflib import SequenceMatcher
+    w2, mp = _mark_wild(want, [words_for_check(p) for p in wild])
+    out = []
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, w2, got, autojunk=False).get_opcodes():
+        idx = [k for n in range(i1, i2) for k in mp[n]]
+        if op != "equal" and i2 > i1 and all(w2[n] == WILD for n in range(i1, i2)) and 1 <= j2 - j1 <= 4 * (i2 - i1):
+            op = "wild"
+        out.append((op, idx, j1, j2))
+    return out

@@ -129,15 +129,14 @@ BATCH_S = 27.0                                     # o whisper ouve 30 s de uma 
 GAP_S = 0.7                                       # silêncio entre os trechos juntados
 
 
-def check_batch(items, sr, chk):
+def check_batch(items, sr, chk, wild=()):
     """Confere vários trechos numa chamada só do whisper. items = [(chave, áudio, texto)] → {chave: (nota, ouvido)}.
     O whisper sempre processa uma janela de 30 s (3 s de fala custam o mesmo que 27 s), então juntar trechos corta
     o tempo da conferência. O que foi ouvido é alinhado palavra por palavra com o texto de cada trecho; um erro na
     emenda entre dois trechos reprova os dois (mais seguro)."""
     import subprocess
     import tempfile
-    from difflib import SequenceMatcher
-    from app.texto import words_for_check
+    from app.texto import compare_ops, words_for_check
     groups, cur, dur = [], [], 0.0
     for it in items:
         d = len(it[1]) / sr
@@ -162,15 +161,18 @@ def check_batch(items, sr, chk):
         ok = [0] * len(g)
         heard = [[] for _ in g]
         bad = set()
-        for op, i1, i2, j1, j2 in SequenceMatcher(None, want, got, autojunk=False).get_opcodes():
-            if op == "equal":
-                for i, j in zip(range(i1, i2), range(j1, j2)):
-                    ok[owner[i]] += 1; heard[owner[i]].append(got[j])
+        last = 0
+        for op, idx, j1, j2 in compare_ops(want, got, wild):
+            if op in ("equal", "wild"):                   # "wild": nome com pronúncia própria, grafia livre
+                for i in idx:
+                    ok[owner[i]] += 1
+                heard[owner[idx[0]]].extend(got[j1:j2])
+                last = idx[-1]
                 continue
-            who = {owner[i] for i in range(i1, i2)} or {owner[min(i1, len(owner) - 1)]} | (
-                {owner[i1 - 1]} if i1 > 0 else set())     # palavra a mais: culpa os vizinhos
+            who = {owner[i] for i in idx} or {owner[min(last + 1, len(owner) - 1)], owner[last]}   # palavra a mais: vizinhos
             bad |= who
             heard[min(who)].extend(got[j1:j2])
+            last = idx[-1] if idx else last
         for n, it in enumerate(g):
             nw = max(1, sum(1 for o in owner if o == n))
             sc = ok[n] / nw
@@ -229,7 +231,7 @@ def handle(req):
                 for i in pending:
                     made.append((i, trim(gen(m, texts[i], **kw), sr), texts[i]))
                     prog and prog(r, len(made), len(pending))
-                res = check_batch(made, sr, chk) if chk else {i: (1.0, t) for i, _, t in made}
+                res = check_batch(made, sr, chk, req.get("wild") or ()) if chk else {i: (1.0, t) for i, _, t in made}
                 for i, a, _ in made:
                     sc, heard = res[i]
                     if best[i] is None or sc > best[i][0]:

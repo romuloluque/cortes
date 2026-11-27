@@ -276,22 +276,25 @@ def save_pronunciations(d):
     return clean
 
 
-def accuracy(text, words):
+def accuracy(text, words, wild=()):
     """0..1: quanto do texto pedido apareceu na fala. Os dois lados passam pelo mesmo conversor (números,
     siglas, símbolos), então "R$ 79,90" lido certo não conta como erro."""
     from . import texto
     a, b = texto.words_for_check(text), texto.words_for_check(" ".join(w["w"] for w in words))
     if not a:
         return 1.0
+    if wild:
+        return sum(len(idx) for op, idx, _, _ in texto.compare_ops(a, b, wild) if op in ("equal", "wild")) / len(a)
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
-def differences(text, words):
-    """Onde a fala saiu diferente do texto: [{"want": "pia", "got": "arpia"}] (vazio = 100% igual)."""
+def differences(text, words, wild=()):
+    """Onde a fala saiu diferente do texto: [{"want": "pia", "got": "arpia"}] (vazio = 100% igual).
+    Nomes com pronúncia própria (wild) aceitam qualquer grafia do whisper."""
     from . import texto
     a, b = texto.words_for_check(text), texto.words_for_check(" ".join(w["w"] for w in words))
-    return [{"want": " ".join(a[i1:i2]), "got": " ".join(b[j1:j2])}
-            for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op != "equal"]
+    return [{"want": " ".join(a[i] for i in idx), "got": " ".join(b[j1:j2])}
+            for op, idx, j1, j2 in texto.compare_ops(a, b, wild) if op not in ("equal", "wild")]
 
 
 # ---------- vozes novas ----------
@@ -664,10 +667,17 @@ def _run(jid):
     raw = OUT / f"{jid}.raw.wav"
     from . import comandos, texto
     cmd = comandos.parse(j["text"])                               # [pausa 2], [devagar]…, palavra{pronúncia}
-    segs = [sg if "pause" in sg else dict(sg, text=texto.normalize(sg["text"], pronunciations()))
+    P = pronunciations()
+    segs = [sg if "pause" in sg else dict(sg, text=texto.normalize(sg["text"], P))
             for sg in cmd["segments"]]                            # números, datas, siglas → palavras faladas
+    # nomes com pronúncia própria: o whisper escreve do jeito dele ("Tônhi" → "Tony"), então a conferência aceita
+    prons = [p for sg in cmd["segments"] for p in sg.get("prons", [])]
+    prons += [(v, k) for k, v in P.items() if k.strip() and re.search(r"(?<!\w)" + re.escape(k.strip()) + r"(?!\w)",
+                                                                      cmd["written"], re.I)]
+    wild_said = [texto.normalize(s, P) for s, _ in prons]
+    wild_written = [w for _, w in prons]
     res = W.call({"op": "speak", "segments": [{"pause": sg["pause"]} if "pause" in sg else {"text": sg["text"]}
-                                               for sg in segs], "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
+                                               for sg in segs], "wild": wild_said, "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
                   "out": str(raw), "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
                   "temperature": v.get("temperature") or 0.7},   # 0,7: mais estável (teste: 99,8% de precisão)
                  lambda x: job_update(jid, progress=0.02 + 0.8 * x))
@@ -679,7 +689,8 @@ def _run(jid):
     words = transcribe(out)
     (OUT / f"{jid}.json").write_text(json.dumps(words, ensure_ascii=False))
     job_update(jid, status="pronto", progress=1, file=out.name, duration=duration(out),
-               accuracy=round(accuracy(cmd["written"], words), 3), diff=differences(cmd["written"], words), done=time.time())
+               accuracy=round(accuracy(cmd["written"], words, wild_written + wild_said), 3),
+               diff=differences(cmd["written"], words, wild_written + wild_said), done=time.time())
 
 
 def _tempo(x):
