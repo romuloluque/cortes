@@ -1063,8 +1063,21 @@ def voz_pron_save(body: dict):
 @app.post("/api/voz/texto")
 def voz_texto(body: dict):
     """Como o texto vai ser falado (prévia da conversão de números, siglas e pronúncias)."""
-    from . import texto
-    return {"spoken": texto.normalize(body.get("text", ""), voz.pronunciations())}
+    from . import comandos, texto
+    try:
+        segs = comandos.parse(body.get("text", ""))["segments"]
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    out = []
+    for sg in segs:
+        if "pause" in sg:
+            out.append(f"  ⏸ {sg['pause']:g} s  ".replace(".", ","))
+            continue
+        t = texto.normalize(sg["text"], voz.pronunciations())
+        tags = ([f"{sg['speed']:g}×".replace(".", ",")] if sg["speed"] != 1 else []) + \
+               ([("+" if sg["gain"] > 0 else "") + f"{sg['gain']:g} dB"] if sg["gain"] else [])
+        out.append(f"⟨{' '.join(tags)}: {t.strip()}⟩" if tags else t.strip())
+    return {"spoken": re.sub(r"[ \t]+", " ", " ".join(out)).strip()}
 
 
 @app.get("/api/voz/jobs")

@@ -1,0 +1,87 @@
+"""Comandos no meio do texto da narração.
+
+    [pausa] [pausa 2] [pausa 0,5]        silêncio exato (padrão 1 s, máximo 10 s)
+    [devagar]…[/devagar]                 fala mais lenta (0,85×)
+    [rápido]…[/rápido]                   fala mais rápida (1,15×)
+    [velocidade 1,3]…[/velocidade]       velocidade exata do trecho (0,5 a 2)
+    [baixo]…[/baixo]  [alto]…[/alto]     volume do trecho (−6 dB / +4 dB)
+    [normal]                             volta velocidade e volume ao padrão
+    palavra{como fala}                   pronúncia só naquele ponto: Nando{Nândo}
+
+Sem o fechamento, o comando vale até o fim do texto (ou até o próximo do mesmo tipo / [normal])."""
+import re
+import unicodedata
+
+CMD = re.compile(r"\[\s*(/?)\s*([^\]\d/][^\]\d]*?)\s*([+-]?\d+(?:[.,]\d+)?)?\s*(?:s|seg|segundos?)?\s*\]", re.I)
+PRON = re.compile(r"([\w'’-]+)\{([^{}]+)\}")
+
+PAUSE = {"pausa", "espera", "esperar", "silencio", "pare"}
+SPEED = {"devagar": 0.85, "lento": 0.85, "rapido": 1.15, "depressa": 1.15}
+GAIN = {"baixo": -6.0, "alto": 4.0}
+HELP = ("comandos: [pausa 2], [devagar]…[/devagar], [rápido]…[/rápido], [velocidade 1,2]…[/velocidade], "
+        "[baixo]…[/baixo], [alto]…[/alto], [normal] e palavra{pronúncia}")
+
+
+def _key(s):
+    s = unicodedata.normalize("NFKD", s.strip().lower())
+    return "".join(c for c in s if not unicodedata.combining(c))
+
+
+def _num(x):
+    return float(x.replace(",", ".")) if x else None
+
+
+def parse(text):
+    """→ {"segments": [{"text", "written", "speed", "gain"} | {"pause"}], "written": texto sem comandos}.
+    "text" é o que a voz fala (com as pronúncias do ponto); "written" é o que foi escrito (para conferir)."""
+    text = text or ""
+    segs, speed, gain, pos = [], 1.0, 0.0, 0
+
+    def add(chunk):
+        if chunk.strip():
+            say = PRON.sub(lambda m: m.group(2), chunk)
+            wr = PRON.sub(lambda m: m.group(1), chunk)
+            segs.append({"text": say, "written": wr, "speed": speed, "gain": gain})
+
+    for m in CMD.finditer(text):
+        add(text[pos:m.start()])
+        pos = m.end()
+        close, name, val = m.group(1) == "/", _key(m.group(2)), _num(m.group(3))
+        if name in PAUSE and not close:
+            d = 1.0 if val is None else val
+            if not 0 < d <= 10:
+                raise ValueError(f"pausa de {m.group(3)} s: use de 0,1 a 10 segundos")
+            if segs and "pause" in segs[-1]:
+                segs[-1]["pause"] = min(10.0, segs[-1]["pause"] + d)
+            else:
+                segs.append({"pause": d})
+        elif name in SPEED:
+            speed = 1.0 if close else SPEED[name]
+        elif name == "velocidade":
+            if close:
+                speed = 1.0
+            else:
+                if val is None or not 0.5 <= val <= 2:
+                    raise ValueError("velocidade: use um número de 0,5 a 2, ex.: [velocidade 1,2]")
+                speed = val
+        elif name in GAIN:
+            gain = 0.0 if close else GAIN[name]
+        elif name == "normal":
+            speed, gain = 1.0, 0.0
+        else:
+            raise ValueError(f"comando desconhecido [{m.group(0)[1:-1].strip()}] — {HELP}")
+    add(text[pos:])
+    written = " ".join(s["written"] for s in segs if "written" in s)
+    return {"segments": segs, "written": re.sub(r"[ \t]+", " ", written).strip()}
+
+
+def plain(text):
+    """Texto sem comandos, para contar letras/tempo e conferir a fala."""
+    try:
+        return parse(text)["written"]
+    except ValueError:
+        return CMD.sub(" ", PRON.sub(lambda m: m.group(1), text or ""))
+
+
+def has_commands(text):
+    return bool(CMD.search(text or "") or PRON.search(text or ""))

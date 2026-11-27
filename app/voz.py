@@ -641,9 +641,12 @@ def speak(text, voice_id, speed=1.0, title=None, project=None):
         raise ValueError("escreva o texto da narração")
     if len(text) > 20000:
         raise ValueError("texto grande demais (máximo 20 mil letras por narração)")
+    from . import comandos
+    if not comandos.parse(text)["written"].strip():            # erro de comando aparece na hora, não na fila
+        raise ValueError("só há comandos no texto: escreva o que a voz vai falar")
     jid = "n_" + uuid.uuid4().hex[:10]
     j = {"id": jid, "text": text, "voice": voice_id, "speed": float(speed or 1), "status": "na fila", "progress": 0,
-         "title": title or text[:60], "created": time.time(), "project": project}
+         "title": title or comandos.plain(text)[:60], "created": time.time(), "project": project}
     with LOCK:
         js = jobs()
         js.append(j)
@@ -659,23 +662,68 @@ def _run(jid):
     v = voice(j["voice"])
     job_update(jid, status="gerando", progress=0.02)
     raw = OUT / f"{jid}.raw.wav"
-    from . import texto
-    spoken = texto.normalize(j["text"], pronunciations())        # números, datas, siglas → palavras faladas
-    res = W.call({"op": "speak", "text": spoken, "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
+    from . import comandos, texto
+    cmd = comandos.parse(j["text"])                               # [pausa 2], [devagar]…, palavra{pronúncia}
+    segs = [sg if "pause" in sg else dict(sg, text=texto.normalize(sg["text"], pronunciations()))
+            for sg in cmd["segments"]]                            # números, datas, siglas → palavras faladas
+    res = W.call({"op": "speak", "segments": [{"pause": sg["pause"]} if "pause" in sg else {"text": sg["text"]}
+                                               for sg in segs], "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
                   "out": str(raw), "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
                   "temperature": v.get("temperature") or 0.7},   # 0,7: mais estável (teste: 99,8% de precisão)
                  lambda x: job_update(jid, progress=0.02 + 0.8 * x))
     job_update(jid, retries=res.get("retries", 0), issues=res.get("issues", []))
     job_update(jid, status="finalizando", progress=0.85)
     out = OUT / f"{jid}.wav"
-    sp = max(0.5, min(2.0, j.get("speed") or 1))
-    af = (f"atempo={sp:.3f}," if abs(sp - 1) > 0.01 else "") + "loudnorm=I=-16:TP=-1.5:LRA=11"
-    _ff("-i", str(raw), "-af", af, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(out))
+    finish_audio(raw, out, segs, res.get("regions") or [], max(0.5, min(2.0, j.get("speed") or 1)))
     raw.unlink(missing_ok=True)
     words = transcribe(out)
     (OUT / f"{jid}.json").write_text(json.dumps(words, ensure_ascii=False))
     job_update(jid, status="pronto", progress=1, file=out.name, duration=duration(out),
-               accuracy=round(accuracy(j["text"], words), 3), diff=differences(j["text"], words), done=time.time())
+               accuracy=round(accuracy(cmd["written"], words), 3), diff=differences(cmd["written"], words), done=time.time())
+
+
+def _tempo(x):
+    """atempo aceita 0,5–2 por filtro: encadeia quando passa disso."""
+    out = []
+    while x > 2.0:
+        out.append("atempo=2"); x /= 2
+    while x < 0.5:
+        out.append("atempo=0.5"); x /= 0.5
+    if abs(x - 1) > 0.005:
+        out.append(f"atempo={x:.4f}")
+    return out
+
+
+def finish_audio(raw, out, segs, regions, speed):
+    """Volume por igual (loudnorm) e depois velocidade/volume de cada trecho marcado nos comandos.
+    Pausas de [pausa N] ficam com a duração exata (a velocidade geral não encolhe o silêncio pedido)."""
+    plan = []
+    for r in regions:
+        sg = segs[r["seg"]] if r["seg"] < len(segs) else {}
+        tempo = 1.0 if r["kind"] == "pause" else speed * sg.get("speed", 1.0)
+        gain = 0.0 if r["kind"] == "pause" else sg.get("gain", 0.0)
+        if plan and abs(plan[-1][2] - tempo) < 1e-3 and plan[-1][3] == gain:
+            plan[-1][1] = r["e"]
+        else:
+            plan.append([r["s"], r["e"], tempo, gain])
+    norm = Path(str(out) + ".norm.wav")
+    _ff("-i", str(raw), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(norm))
+    try:
+        if len(plan) <= 1:
+            af = ",".join(_tempo(plan[0][2] if plan else speed) + ([f"volume={plan[0][3]}dB"] if plan and plan[0][3] else []))
+            _ff("-i", str(norm), *(["-af", af] if af else []), "-c:a", "pcm_s16le", str(out))
+            return
+        plan[-1][1] = 1e9                                        # o último vai até o fim do arquivo
+        fc = [f"[0:a]asplit={len(plan)}" + "".join(f"[i{n}]" for n in range(len(plan)))]
+        for n, (s0, e0, tempo, gain) in enumerate(plan):
+            f = [f"atrim=start={s0:.4f}" + (f":end={e0:.4f}" if e0 < 1e8 else ""), "asetpts=PTS-STARTPTS"] + _tempo(tempo)
+            if gain:
+                f.append(f"volume={gain}dB")
+            fc.append(f"[i{n}]" + ",".join(f) + f"[o{n}]")
+        fc.append("".join(f"[o{n}]" for n in range(len(plan))) + f"concat=n={len(plan)}:v=0:a=1,alimiter=limit=0.95[a]")
+        _ff("-i", str(norm), "-filter_complex", ";".join(fc), "-map", "[a]", "-c:a", "pcm_s16le", str(out))
+    finally:
+        norm.unlink(missing_ok=True)
 
 
 def words_of(jid):

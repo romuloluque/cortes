@@ -23,7 +23,21 @@ let active = false, timer = null, V = {voices: [], presets: [], installed: true}
 let O = Object.assign({voice: null, speed: 1, text: ""}, store.get("voz", {}));
 const saveO = () => store.set("voz", O);
 const initials = n => (n || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
-const secs = t => (t || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean).length / 2.6;   // ~2,6 palavras por segundo
+// comandos no texto: [pausa 2], [devagar]…[/devagar], palavra{pronúncia} — não contam como fala
+const CMD_RE = /\[\s*\/?\s*[^\]\d\/][^\]\d]*?\s*([+-]?\d+(?:[.,]\d+)?)?\s*(?:s|seg|segundos?)?\s*\]/gi;
+const plainText = t => (t || "").replace(/([\w'’-]+)\{[^{}]+\}/g, "$1").replace(CMD_RE, " ");
+const pauses = t => [...(t || "").matchAll(/\[\s*(?:pausa|espera|esperar|silêncio|silencio|pare)\s*(\d+(?:[.,]\d+)?)?\s*(?:s|seg|segundos?)?\s*\]/gi)]
+  .reduce((a, m) => a + (m[1] ? parseFloat(m[1].replace(",", ".")) : 1), 0);
+const secs = t => plainText(t).replace(/\s+/g, " ").trim().split(" ").filter(Boolean).length / 2.6 + pauses(t);   // ~2,6 palavras por segundo
+const CMDS = [
+  ["Pausa", "[pausa 1]", null, "Silêncio exato. Troque o número: [pausa 0,5], [pausa 3] (até 10 s)"],
+  ["Devagar", "[devagar]", "[/devagar]", "Fala mais lenta (0,85×) no trecho selecionado"],
+  ["Rápido", "[rápido]", "[/rápido]", "Fala mais rápida (1,15×) no trecho selecionado"],
+  ["Velocidade", "[velocidade 1,2]", "[/velocidade]", "Velocidade exata do trecho, de 0,5 a 2"],
+  ["Baixo", "[baixo]", "[/baixo]", "Volume mais baixo (−6 dB) no trecho"],
+  ["Alto", "[alto]", "[/alto]", "Volume mais alto (+4 dB) no trecho"],
+  ["Pronúncia", "", "{como fala}", "Selecione uma palavra: Nando{Nândo}. Vale só nesse ponto"],
+];
 
 let player, playingId = null;
 const playIcons = () => $$("[data-listen]").forEach(b => { const on = b.dataset.listen === playingId; b.textContent = on ? "⏸" : "▶"; b.title = on ? "Pausar amostra" : "Ouvir amostra" });
@@ -94,8 +108,17 @@ function render() {
     <div class="vz"><div style="display:flex;flex-direction:column;gap:14px">
       <section class="surface" style="padding:16px">
         <textarea class="big" id="vztext" placeholder="Escreva ou cole o roteiro aqui.&#10;&#10;Dica: pontuação manda no ritmo. Vírgula = pausa curta, ponto = pausa, linha em branco = pausa longa. Escreva números por extenso quando quiser controlar a leitura.">${esc(O.text)}</textarea>
+        <div class="bar2" style="margin-top:8px;gap:6px"><span class="hint" style="font-size:12.5px">Comandos:</span>
+          ${CMDS.map((c, n) => `<button class="btn sm ghost" title="${esc(c[3])}" onmousedown="event.preventDefault()" onclick="Voz.cmd(${n})">${c[0]}</button>`).join("")}
+          <button class="btn sm icon ghost" title="Como usar os comandos" onclick="$('#vzhelp').style.display=$('#vzhelp').style.display==='none'?'block':'none'">?</button></div>
+        <div id="vzhelp" class="hint" style="display:none;margin-top:6px;font-size:12.5px;line-height:1.7;background:var(--surface-2);padding:10px;border-radius:10px">
+          <b>[pausa]</b> 1 s de silêncio · <b>[pausa 2]</b> ou <b>[pausa 0,5]</b> o tempo que quiser (até 10 s)<br>
+          <b>[devagar]</b>…<b>[/devagar]</b> · <b>[rápido]</b>…<b>[/rápido]</b> · <b>[velocidade 1,3]</b>…<b>[/velocidade]</b> velocidade só no trecho<br>
+          <b>[baixo]</b>…<b>[/baixo]</b> · <b>[alto]</b>…<b>[/alto]</b> volume só no trecho · <b>[normal]</b> volta tudo ao padrão<br>
+          <b>palavra{como fala}</b> pronúncia só naquele ponto, ex.: Nando{Nândo}<br>
+          Sem o fechamento, o comando vale até o fim do texto. Os comandos não são falados e não contam na conferência.</div>
         <div class="bar2" style="margin-top:10px">
-          <span class="hint" id="vzcount">${O.text.length} letras · ~${dur(s)} de áudio · gera em ~${eta(s * 3 + 20)}</span>
+          <span class="hint" id="vzcount">${plainText(O.text).trim().length} letras · ~${dur(s)} de áudio · gera em ~${eta(s * 3 + 20)}</span>
           <span style="flex:1"></span>
           <label class="hint" style="display:flex;gap:6px;align-items:center">Velocidade <select id="vzspeed" onchange="Voz.set('speed',+this.value)">${[0.85, 0.9, 1, 1.1, 1.2, 1.3].map(x => `<option value="${x}" ${O.speed == x ? "selected" : ""}>${x}×</option>`).join("")}</select></label>
           <button class="btn ghost" onclick="Voz.spoken()" title="Mostra números, datas e siglas já escritos como vão ser falados">Ver como vai ser falado</button>
@@ -129,7 +152,7 @@ function render() {
         <button class="btn block" style="margin-top:10px" onclick="Voz.clone(this)">${I.upload}Clonar</button></section>
     </aside></div></div>`;
   const ta = $("#vztext");
-  ta.oninput = () => { O.text = ta.value; saveO(); const s2 = secs(O.text); $("#vzcount").textContent = `${O.text.length} letras · ~${dur(s2)} de áudio · gera em ~${eta(s2 * 3 + 20)}` };
+  ta.oninput = () => { O.text = ta.value; saveO(); const s2 = secs(O.text); $("#vzcount").textContent = `${plainText(O.text).trim().length} letras · ~${dur(s2)} de áudio · gera em ~${eta(s2 * 3 + 20)}` };
 }
 async function poll() {
   clearTimeout(timer);
@@ -165,9 +188,24 @@ window.Voz = {route, leave,
     try { const v = await postJSON(`/api/voz/voices/${id}/pick`, {file}); O.voice = v.id; saveO(); toast("Voz escolhida"); await load(); render() } catch (e) { toast(e.message); btn.disabled = false }
   },
   async more(id) { try { await postJSON(`/api/voz/voices/${id}/more`); toast("Gerando outras opções…"); await load(); render(); poll() } catch (e) { toast(e.message) } },
+  cmd(n) {
+    const [, open, close] = CMDS[n], ta = $("#vztext");
+    let a = ta.selectionStart, b = ta.selectionEnd;
+    while (a < b && /\s/.test(ta.value[a])) a++;           // espaços nas pontas ficam fora do comando
+    while (b > a && /\s/.test(ta.value[b - 1])) b--;
+    const sel = ta.value.slice(a, b);
+    let ins, cur;
+    if (close && open === "") {                          // pronúncia: palavra{…}
+      if (!sel.trim()) return toast("Selecione a palavra primeiro");
+      ins = sel + "{" + sel + "}"; cur = [a + sel.length + 1, a + sel.length * 2 + 1];
+    } else if (close) { ins = open + sel + close; cur = sel ? [a, a + ins.length] : [a + open.length, a + open.length] }
+    else { const pre = a && !/\s$/.test(ta.value.slice(0, a)) ? " " : ""; ins = pre + open + (/^\s/.test(ta.value.slice(b)) ? "" : " "); cur = [a + pre.length + 7, a + pre.length + 8] }
+    ta.setRangeText(ins, a, b, "end"); ta.focus(); ta.setSelectionRange(...cur); ta.oninput();
+  },
   async spoken() {
     const t = $("#vztext").value.trim(); if (!t) return toast("Escreva o texto");
-    const r = await postJSON("/api/voz/texto", {text: t}); const el = $("#vzspoken"); el.style.display = "block";
+    let r; try { r = await postJSON("/api/voz/texto", {text: t}) } catch (e) { return toast(e.message) }
+    const el = $("#vzspoken"); el.style.display = "block";
     el.innerHTML = "<b>Como a voz vai ler:</b>\n" + esc(r.spoken);
   },
   async addPron() {
