@@ -125,6 +125,64 @@ def quality(a, sr, text, chk):
     return sc, " ".join(r.stdout.split())
 
 
+BATCH_S = 27.0                                     # o whisper ouve 30 s de uma vez: junta trechos até ~27 s
+GAP_S = 0.7                                       # silêncio entre os trechos juntados
+
+
+def check_batch(items, sr, chk):
+    """Confere vários trechos numa chamada só do whisper. items = [(chave, áudio, texto)] → {chave: (nota, ouvido)}.
+    O whisper sempre processa uma janela de 30 s (3 s de fala custam o mesmo que 27 s), então juntar trechos corta
+    o tempo da conferência. O que foi ouvido é alinhado palavra por palavra com o texto de cada trecho; um erro na
+    emenda entre dois trechos reprova os dois (mais seguro)."""
+    import subprocess
+    import tempfile
+    from difflib import SequenceMatcher
+    from app.texto import words_for_check
+    groups, cur, dur = [], [], 0.0
+    for it in items:
+        d = len(it[1]) / sr
+        if cur and dur + GAP_S + d > BATCH_S:
+            groups.append(cur); cur, dur = [], 0.0
+        cur.append(it); dur += d + (GAP_S if dur else 0)
+    if cur:
+        groups.append(cur)
+    out = {}
+    gap = np.zeros(int(GAP_S * sr), np.float32)
+    for g in groups:
+        a = np.concatenate([y for it in g for y in (it[1], gap)][:-1])
+        with tempfile.NamedTemporaryFile(suffix=".wav") as f:
+            sf.write(f.name, a / (float(np.abs(a).max()) or 1) * 0.89, sr)
+            r = subprocess.run([chk["whisper"], "-m", chk["model"], "-f", f.name, "-l", "pt", "-nt", "-np", "-t", "8"],
+                               capture_output=True, text=True)
+        got = words_for_check(r.stdout)
+        want, owner = [], []
+        for n, it in enumerate(g):
+            w = words_for_check(it[2])
+            want += w; owner += [n] * len(w)
+        ok = [0] * len(g)
+        heard = [[] for _ in g]
+        bad = set()
+        for op, i1, i2, j1, j2 in SequenceMatcher(None, want, got, autojunk=False).get_opcodes():
+            if op == "equal":
+                for i, j in zip(range(i1, i2), range(j1, j2)):
+                    ok[owner[i]] += 1; heard[owner[i]].append(got[j])
+                continue
+            who = {owner[i] for i in range(i1, i2)} or {owner[min(i1, len(owner) - 1)]} | (
+                {owner[i1 - 1]} if i1 > 0 else set())     # palavra a mais: culpa os vizinhos
+            bad |= who
+            heard[min(who)].extend(got[j1:j2])
+        for n, it in enumerate(g):
+            nw = max(1, sum(1 for o in owner if o == n))
+            sc = ok[n] / nw
+            if n in bad:
+                sc = min(sc, 0.999)
+            per = (len(it[1]) / sr) / nw                  # segundos por palavra (normal: ~0,25–0,55)
+            if per > 0.85 or per < 0.14:
+                sc *= 0.8
+            out[it[0]] = (sc, " ".join(heard[n]))
+    return out
+
+
 def handle(req):
     rid, op = req["id"], req["op"]
     if op == "ping":
@@ -162,36 +220,51 @@ def handle(req):
         if req.get("temperature"):
             kw["temperature"] = float(req["temperature"])
 
-        def attempt(text, n):
+        def solve(texts, rounds, prog=None):
+            """Gera todos, confere em lote e refaz só os reprovados (até `rounds` vezes). → [(nota, áudio, ouvido)]"""
             nonlocal retries
-            best = None
-            for k in range(n):
-                a = trim(gen(m, text, **kw), sr)
-                sc, heard = quality(a, sr, text, chk) if chk else (1.0, text)
-                if best is None or sc > best[0]:
-                    best = (sc, a, heard)
-                if sc >= GOOD:
+            best, pending = [None] * len(texts), list(range(len(texts)))
+            for r in range(rounds):
+                made = []
+                for i in pending:
+                    made.append((i, trim(gen(m, texts[i], **kw), sr), texts[i]))
+                    prog and prog(r, len(made), len(pending))
+                res = check_batch(made, sr, chk) if chk else {i: (1.0, t) for i, _, t in made}
+                for i, a, _ in made:
+                    sc, heard = res[i]
+                    if best[i] is None or sc > best[i][0]:
+                        best[i] = (sc, a, heard)
+                pending = [i for i in pending if best[i][0] < GOOD]
+                if not pending:
                     break
-                retries += 1
+                retries += len(pending) if r < rounds - 1 else 0
             return best
 
-        regions, pos, n_chunks, done = [], 0, sum(1 for _, c, _ in plan if c), 0
-        for si, c, pause in plan:
+        idx = [n for n, (_, c, _) in enumerate(plan) if c is not None]
+        texts = [plan[n][1] for n in idx]
+        prog = lambda r, k, tot: send({"id": rid, "progress": min(0.97, (k / len(texts)) * 0.85 if r == 0
+                                                                     else 0.85 + 0.1 * r / tries)})
+        res = solve(texts, tries, prog)
+        made = {}
+        for n, c, best in zip(idx, texts, res):
+            parts = re.split(r"(?<=[,;:])\s+", c)
+            if best[0] < GOOD and len(parts) > 1:
+                # ainda errado: gera por partes menores (entre vírgulas), que o modelo erra menos
+                subs = solve(parts, 3)
+                gap = np.zeros(int(0.12 * sr), np.float32)
+                joined = np.concatenate([y for b2 in subs for y in (b2[1], gap)][:-1])
+                sc = sum(b2[0] * len(x) for b2, x in zip(subs, parts)) / sum(len(x) for x in parts)
+                if sc > best[0]:
+                    best = (sc, joined, " ".join(b2[2] for b2 in subs))
+            if best[0] < GOOD:
+                issues.append({"text": c, "heard": best[2], "score": round(best[0], 3)})
+            made[n] = best[1]
+
+        regions, pos = [], 0
+        for n, (si, c, pause) in enumerate(plan):
             start = pos
             if c is not None:
-                best = attempt(c, tries)
-                parts = re.split(r"(?<=[,;:])\s+", c)
-                if best[0] < GOOD and len(parts) > 1:
-                    # ainda errado: gera por partes menores (entre vírgulas), que o modelo erra menos
-                    subs = [attempt(x, 3) for x in parts]
-                    gap = np.zeros(int(0.12 * sr), np.float32)
-                    joined = np.concatenate([y for b in subs for y in (b[1], gap)][:-1])
-                    sc = sum(b[0] * len(x) for b, x in zip(subs, parts)) / sum(len(x) for x in parts)
-                    if sc > best[0]:
-                        best = (sc, joined, " ".join(b[2] for b in subs))
-                if best[0] < GOOD:
-                    issues.append({"text": c, "heard": best[2], "score": round(best[0], 3)})
-                a = best[1]
+                a = made[n]
                 if pieces:                              # emenda suave (sem estalo entre trechos)
                     fade(a, sr)
                 pieces.append(a)
@@ -204,9 +277,6 @@ def handle(req):
                 regions[-1]["e"] = pos
             else:
                 regions.append({"seg": si, "kind": kind, "s": start, "e": pos})
-            if c is not None:
-                done += 1
-                send({"id": rid, "progress": done / n_chunks})
         a = np.concatenate(pieces)
         req["_retries"], req["_issues"] = retries, issues
         req["_regions"] = [{"seg": r["seg"], "kind": r["kind"], "s": r["s"] / sr, "e": r["e"] / sr} for r in regions]
