@@ -41,6 +41,9 @@ def model(kind):
         import gc
         gc.collect()
         from mlx_audio.tts.utils import load_model
+        import mlx.core as mx
+        mx.clear_cache()
+        mx.set_cache_limit(1 << 30)                    # o cache do MLX crescia a cada geração até encher a memória (swap)
         _loaded["model"] = load_model(MODELS[kind])
         _loaded["kind"] = kind
     return _loaded["model"]
@@ -88,8 +91,12 @@ def split_text(text, limit=120):
 
 
 def gen(m, chunk, **kw):
+    import mlx.core as mx
     r = list(m.generate(text=chunk, **kw)) if "instruct" not in kw else list(m.generate_voice_design(text=chunk, **kw))
-    return np.concatenate([np.array(x.audio, dtype=np.float32) for x in r])
+    out = np.concatenate([np.array(x.audio, dtype=np.float32) for x in r])
+    del r
+    mx.clear_cache()                                   # devolve a memória de cada geração (senão vai para o swap)
+    return out
 
 
 GOOD = 1.0                                        # só aceita de primeira se o whisper ouviu o texto INTEIRO, palavra por palavra
