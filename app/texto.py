@@ -159,7 +159,8 @@ def normalize(text, dictionary=None):
                            else _n(_num(m.group(1)), fem=_feminine(m.group(3) or ""))) + (m.group(2) or "")), t)
     t = re.sub(r"\s+([,.!?;:])", r"\1", t)
     t = re.sub(r"[ \t]+", " ", t)
-    return t.strip()
+    from . import tonica
+    return tonica.apply(t.strip())                # é/ê, ó/ô na tônica: "orcas" → "órcas", "controle" → "contrôle"
 
 
 def words_for_check(text):
