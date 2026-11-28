@@ -24,10 +24,12 @@ let O = Object.assign({voice: null, speed: 1, text: ""}, store.get("voz", {}));
 const saveO = () => store.set("voz", O);
 const initials = n => (n || "?").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
 // comandos no texto: [pausa 2], [devagar]…[/devagar], palavra{pronúncia} — não contam como fala
-const CMD_RE = /\[\s*\/?\s*[^\]\d\/][^\]\d]*?\s*([+-]?\d+(?:[.,]\d+)?)?\s*(?:s|seg|segundos?)?\s*\]/gi;
+const CMD_RE = /\[\s*\/?\s*[^\]\d\/][^\]\d]*?\s*(?:([+-]?\d+(?:[.,]\d+)?)\s*(?:s|seg|segundos?)?)?\s*\]/gi;
 const plainText = t => (t || "").replace(/([\w'’-]+)\{[^{}]+\}/g, "$1").replace(CMD_RE, " ");
 const pauses = t => [...(t || "").matchAll(/\[\s*(?:pausa|espera|esperar|silêncio|silencio|pare)\s*(\d+(?:[.,]\d+)?)?\s*(?:s|seg|segundos?)?\s*\]/gi)]
-  .reduce((a, m) => a + (m[1] ? parseFloat(m[1].replace(",", ".")) : 1), 0);
+  .reduce((a, m) => a + (m[1] ? parseFloat(m[1].replace(",", ".")) : 1), 0)
+  + ((t || "").match(/\[\s*(?:short\s+pause|pausa\s+curta)\s*\]/gi) || []).length * 0.4
+  + ((t || "").match(/\[\s*(?:long\s+pause|pausa\s+longa)\s*\]/gi) || []).length * 1.5;
 const secs = t => plainText(t).replace(/\s+/g, " ").trim().split(" ").filter(Boolean).length / 2.6 + pauses(t);   // ~2,6 palavras por segundo
 const CMDS = [
   ["Pausa", "[pausa 1]", null, "Silêncio exato. Troque o número: [pausa 0,5], [pausa 3] (até 10 s)"],
@@ -36,6 +38,10 @@ const CMDS = [
   ["Velocidade", "[velocidade 1,2]", "[/velocidade]", "Velocidade exata do trecho, de 0,5 a 2"],
   ["Baixo", "[baixo]", "[/baixo]", "Volume mais baixo (−6 dB) no trecho"],
   ["Alto", "[alto]", "[/alto]", "Volume mais alto (+4 dB) no trecho"],
+  ["Sério", "[serious]", "[/serious]", "Entonação séria: voz mais grave, melodia contida, fim da frase caindo"],
+  ["Calmo", "[calm]", "[/calm]", "Entonação calma: mais grave, melodia suave e um pouco mais lenta"],
+  ["Curioso", "[curious]", "[/curious]", "Entonação curiosa: melodia mais viva e final subindo"],
+  ["Pergunta", "[question]", "[/question]", "Entonação de pergunta: cada frase termina subindo (e ganha “?”)"],
   ["Pronúncia", "", "{como fala}", "Selecione uma palavra: Nando{Nândo}. Vale só nesse ponto"],
 ];
 
@@ -115,6 +121,7 @@ function render() {
           <b>[pausa]</b> 1 s de silêncio · <b>[pausa 2]</b> ou <b>[pausa 0,5]</b> o tempo que quiser (até 10 s)<br>
           <b>[devagar]</b>…<b>[/devagar]</b> · <b>[rápido]</b>…<b>[/rápido]</b> · <b>[velocidade 1,3]</b>…<b>[/velocidade]</b> velocidade só no trecho<br>
           <b>[baixo]</b>…<b>[/baixo]</b> · <b>[alto]</b>…<b>[/alto]</b> volume só no trecho · <b>[normal]</b> volta tudo ao padrão<br>
+          <b>[serious]</b>…<b>[/serious]</b> · <b>[calm]</b>…<b>[/calm]</b> · <b>[curious]</b>…<b>[/curious]</b> · <b>[question]</b>…<b>[/question]</b> entonação do trecho (também [sério], [calmo], [curioso], [pergunta])<br>
           <b>palavra{como fala}</b> pronúncia só naquele ponto, ex.: Nando{Nândo}<br>
           Sem o fechamento, o comando vale até o fim do texto. Os comandos não são falados e não contam na conferência.</div>
         <div class="bar2" style="margin-top:10px">

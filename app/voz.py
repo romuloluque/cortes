@@ -705,14 +705,87 @@ def _tempo(x):
     return out
 
 
+# Entonação dos comandos [serious] [calm] [curious] [question]. O Qwen3 Base não aceita instrução de emoção, então a
+# melodia é mexida depois, só no trecho marcado: altura (semitons), quanto a voz sobe e desce em volta da média
+# (faixa), o movimento do fim da frase (sobe na pergunta, cai no sério) e um pouco de andamento/volume.
+TONES = {
+    "serio":    {"shift": -1.5, "range": 0.7, "end": -1.5, "flat": 0.0, "tempo": 0.96, "gain": 0.0},
+    "calmo":    {"shift": -1.0, "range": 0.6, "end": -1.0, "flat": 0.0, "tempo": 0.92, "gain": -2.0},
+    "curioso":  {"shift": 1.0, "range": 1.35, "end": 3.0, "flat": 0.7, "tempo": 1.03, "gain": 0.0},
+    "pergunta": {"shift": 0.5, "range": 1.1, "end": 4.0, "flat": 0.95, "tempo": 1.0, "gain": 0.0},
+}
+END_S = 0.45      # duração do movimento no fim da frase; "flat" desfaz a queda de frase afirmativa antes de subir
+
+
+def apply_tones(path, segs, regions):
+    """Muda a melodia (praat, overlap-add) só nos trechos com entonação e cola de volta com 15 ms de transição."""
+    todo = [(r["s"], r["e"], TONES[segs[r["seg"]]["tone"]]) for r in regions
+            if r["kind"] == "speech" and r["seg"] < len(segs) and segs[r["seg"]].get("tone") in TONES]
+    if not todo:
+        return
+    import numpy as np
+    import parselmouth
+    from parselmouth.praat import call
+    snd = parselmouth.Sound(str(path))
+    sr, x = snd.sampling_frequency, snd.values[0].copy()
+    manip = call(snd, "To Manipulation", 0.01, 60, 400)
+    tier = call(manip, "Extract pitch tier")
+    pts = [(call(tier, "Get time from index", i), call(tier, "Get value at index", i))
+           for i in range(1, int(call(tier, "Get number of points")) + 1)]
+    st = lambda f: 12 * np.log2(f / 100.0)
+    hz = lambda v: 100.0 * 2 ** (v / 12)
+    new = dict(pts)
+    for s0, e0, T in todo:
+        inside = [(t, f) for t, f in pts if s0 <= t <= e0]
+        if not inside:
+            continue
+        med = float(np.median([st(f) for _, f in inside]))
+        runs, cur = [], [inside[0][0]]                            # trechos seguidos com voz (buraco < 40 ms)
+        for (t0, _), (t1, _) in zip(inside, inside[1:]):
+            if t1 - t0 > 0.04:
+                runs.append((cur[0], t0)); cur = [t1]
+        runs.append((cur[0], inside[-1][0]))
+        voiced = [r for r in runs if r[1] - r[0] >= 0.1]          # ignora respiração/ruído com "voz" de 1–9 quadros
+        if not voiced:
+            continue
+        t_last = voiced[-1][1]                                    # fim da última sílaba de verdade
+        mv = lambda f: med + (st(f) - med) * T["range"] + T["shift"]
+        before = [f for t, f in inside if t <= t_last - END_S] or [inside[0][1]]
+        v0 = mv(before[-1])                                       # altura onde começa o fim da frase
+        for t, f in inside:
+            if t > t_last:
+                continue
+            v = mv(f)
+            k = min(1.0, (t - (t_last - END_S)) / END_S)
+            if k > 0:
+                v = v0 + (v - v0) * (1 - T["flat"] * min(1.0, 3 * k)) + T["end"] * k ** 1.2
+            new[t] = hz(v)
+    nt = call("Create PitchTier", "tom", snd.xmin, snd.xmax)
+    for t, f in sorted(new.items()):
+        call(nt, "Add point", t, f)
+    call([nt, manip], "Replace pitch tier")
+    y = call(manip, "Get resynthesis (overlap-add)").values[0]
+    y = np.pad(y, (0, max(0, len(x) - len(y))))[:len(x)]
+    fade = int(0.015 * sr)
+    for s0, e0, _ in todo:
+        a, b = max(0, int(s0 * sr)), min(len(x), int(e0 * sr))
+        if b - a < 2 * fade:
+            continue
+        w = np.ones(b - a)
+        w[:fade], w[-fade:] = np.linspace(0, 1, fade), np.linspace(1, 0, fade)
+        x[a:b] = x[a:b] * (1 - w) + y[a:b] * w
+    parselmouth.Sound(np.clip(x, -1, 1), sr).save(str(path), "WAV")
+
+
 def finish_audio(raw, out, segs, regions, speed):
     """Volume por igual (loudnorm) e depois velocidade/volume de cada trecho marcado nos comandos.
     Pausas de [pausa N] ficam com a duração exata (a velocidade geral não encolhe o silêncio pedido)."""
     plan = []
     for r in regions:
         sg = segs[r["seg"]] if r["seg"] < len(segs) else {}
-        tempo = 1.0 if r["kind"] == "pause" else speed * sg.get("speed", 1.0)
-        gain = 0.0 if r["kind"] == "pause" else sg.get("gain", 0.0)
+        T = TONES.get(sg.get("tone"), {})
+        tempo = 1.0 if r["kind"] == "pause" else speed * sg.get("speed", 1.0) * T.get("tempo", 1.0)
+        gain = 0.0 if r["kind"] == "pause" else sg.get("gain", 0.0) + T.get("gain", 0.0)
         if plan and abs(plan[-1][2] - tempo) < 1e-3 and plan[-1][3] == gain:
             plan[-1][1] = r["e"]
         else:
@@ -720,6 +793,7 @@ def finish_audio(raw, out, segs, regions, speed):
     norm = Path(str(out) + ".norm.wav")
     _ff("-i", str(raw), "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", str(norm))
     try:
+        apply_tones(norm, segs, regions)
         if len(plan) <= 1:
             af = ",".join(_tempo(plan[0][2] if plan else speed) + ([f"volume={plan[0][3]}dB"] if plan and plan[0][3] else []))
             _ff("-i", str(norm), *(["-af", af] if af else []), "-c:a", "pcm_s16le", str(out))
