@@ -283,9 +283,7 @@ def accuracy(text, words, wild=()):
     a, b = texto.words_for_check(text), texto.words_for_check(" ".join(w["w"] for w in words))
     if not a:
         return 1.0
-    if wild:
-        return sum(len(idx) for op, idx, _, _ in texto.compare_ops(a, b, wild) if op in ("equal", "wild")) / len(a)
-    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+    return sum(len(idx) for op, idx, _, _ in texto.compare_ops(a, b, wild) if op in ("equal", "wild")) / len(a)
 
 
 def differences(text, words, wild=()):
@@ -709,9 +707,11 @@ def _tempo(x):
 # melodia é mexida depois, só no trecho marcado: altura (semitons), quanto a voz sobe e desce em volta da média
 # (faixa), o movimento do fim da frase (sobe na pergunta, cai no sério) e um pouco de andamento/volume.
 TONES = {
-    "serio":    {"shift": -1.5, "range": 0.7, "end": -1.5, "flat": 0.0, "tempo": 0.96, "gain": 0.0},
-    "calmo":    {"shift": -1.0, "range": 0.6, "end": -1.0, "flat": 0.0, "tempo": 0.92, "gain": -2.0},
-    "curioso":  {"shift": 1.0, "range": 1.35, "end": 3.0, "flat": 0.7, "tempo": 1.03, "gain": 0.0},
+    # sério/calmo NÃO achatam a melodia (range ~1): com 0,6–0,7 uma narração inteira em [serious] ficou robótica
+    # (variação 3,5 semitons contra 4,4–5 das naturais, 2026-11-30)
+    "serio":    {"shift": -0.8, "range": 0.95, "end": -1.0, "flat": 0.0, "tempo": 0.98, "gain": 0.0},
+    "calmo":    {"shift": -0.6, "range": 0.92, "end": -0.5, "flat": 0.0, "tempo": 0.95, "gain": -1.5},
+    "curioso":  {"shift": 0.7, "range": 1.2, "end": 2.5, "flat": 0.6, "tempo": 1.02, "gain": 0.0},
     "pergunta": {"shift": 0.5, "range": 1.1, "end": 4.0, "flat": 0.95, "tempo": 1.0, "gain": 0.0},
 }
 END_S = 0.45      # duração do movimento no fim da frase; "flat" desfaz a queda de frase afirmativa antes de subir

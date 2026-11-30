@@ -194,6 +194,15 @@ def _mark_wild(words, phrases):
     return out, mp
 
 
+def _near(a, b):
+    """Grafias quase iguais contam como certas: nomes estrangeiros que o whisper escreve do jeito dele
+    ("Cooke"→"cook", "Fowler"→"foller", "Soundphoto"→"sound photo"). Antes disso, trechos com nomes eram
+    reprovados 5×, gerados picados entre vírgulas e a narração ficava robótica. Palavras curtas não entram
+    (ele/ela continua erro)."""
+    from difflib import SequenceMatcher
+    return min(len(a), len(b)) >= 4 and max(len(a), len(b)) >= 5 and "zzpronzz" not in a and SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
 def compare_ops(want, got, wild=()):
     """Alinha palavras pedidas × ouvidas. Nomes com pronúncia própria (wild: frases, ex. "gê tê ó á", "Tônhi") aceitam
     qualquer grafia do whisper ("GTOA", "Tony"), desde que algo tenha sido falado ali (1 a 4 palavras por nome).
@@ -204,6 +213,8 @@ def compare_ops(want, got, wild=()):
     for op, i1, i2, j1, j2 in SequenceMatcher(None, w2, got, autojunk=False).get_opcodes():
         idx = [k for n in range(i1, i2) for k in mp[n]]
         if op != "equal" and i2 > i1 and all(w2[n] == WILD for n in range(i1, i2)) and 1 <= j2 - j1 <= 4 * (i2 - i1):
+            op = "wild"
+        elif op == "replace" and _near("".join(w2[i1:i2]), "".join(got[j1:j2])):
             op = "wild"
         out.append((op, idx, j1, j2))
     return out
