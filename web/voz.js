@@ -48,6 +48,26 @@ const playIcons = () => $$("[data-listen]").forEach(b => { const on = b.dataset.
 const stopAll = except => { $$("audio").forEach(a => a !== except && a.pause()); if (player && player !== except) player.pause() };
 // tocar um áudio pausa os outros (amostras, opções de voz, narrações)
 document.addEventListener("play", e => { if (e.target.tagName === "AUDIO") stopAll(e.target) }, true);
+// pausar e voltar continua de onde parou: a lista é redesenhada enquanto algo gera (o <audio> é recriado), então a
+// posição de cada áudio fica guardada pelo endereço (e no navegador, vale depois de recarregar a página)
+const POS = store.get("vozpos", {});
+const posKey = a => { try { return new URL(a.currentSrc || a.src, location.href).pathname } catch { return "" } };
+let posSaved = 0;
+const savePos = () => { const k = Object.keys(POS); k.slice(0, Math.max(0, k.length - 200)).forEach(x => delete POS[x]); store.set("vozpos", POS) };
+document.addEventListener("timeupdate", e => {
+  const a = e.target; if (a.tagName !== "AUDIO" || !a.currentTime) return;
+  POS[posKey(a)] = a.currentTime;
+  if (Date.now() - posSaved > 3000) { posSaved = Date.now(); savePos() }
+}, true);
+document.addEventListener("pause", e => { const a = e.target; if (a.tagName === "AUDIO" && a.currentTime && !a.ended) { POS[posKey(a)] = a.currentTime; savePos() } }, true);
+document.addEventListener("ended", e => { if (e.target.tagName === "AUDIO") { delete POS[posKey(e.target)]; savePos() } }, true);
+document.addEventListener("play", e => {
+  const a = e.target, t = a.tagName === "AUDIO" && POS[posKey(a)];
+  if (t && a.currentTime < 0.2) {
+    if (a.readyState >= 1) a.currentTime = t;
+    else a.addEventListener("loadedmetadata", () => { a.currentTime = t }, {once: true});
+  }
+}, true);
 // não redesenha uma lista enquanto um áudio dela está tocando (redesenhar cortaria o som)
 const playingIn = el => !!el && [...el.querySelectorAll("audio")].some(a => !a.paused);
 function leave() { active = false; clearTimeout(timer); stopAll() }
@@ -179,7 +199,8 @@ window.Voz = {route, leave,
   pick(id) { const v = V.voices.find(x => x.id === id); if (v && (v.status || "pronta") === "pronta") { O.voice = id; saveO(); $("#vzvoices").innerHTML = V.voices.map(voiceCard).join("") } },
   listen(id) {
     if (playingId === id) { player?.pause(); return }          // mesmo botão: pausa
-    stopAll(); const a = new Audio(`/api/voz/voices/${id}/ref.wav`); player = a; playingId = id;
+    stopAll(); const a = player && player.dataset.id === id ? player : new Audio(`/api/voz/voices/${id}/ref.wav`);
+    a.dataset.id = id; player = a; playingId = id;
     a.onpause = a.onended = () => { if (player === a) { playingId = null; playIcons() } };
     a.play().catch(() => { if (player === a) { playingId = null; playIcons() } }); playIcons();
   },
