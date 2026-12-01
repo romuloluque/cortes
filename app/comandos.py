@@ -41,6 +41,18 @@ def _num(x):
     return float(x.replace(",", ".")) if x else None
 
 
+_SHORT = r"\[\s*(?:short pause|pausa curta|pausa rapida|pausa rápida)\s*\]"
+
+
+def natural(text):
+    """Pausa curta vira pontuação, para a voz pausar sozinha (respiração e entonação contínuas, sem emenda):
+    no meio da frase → reticências ("ela tem… um nome"); depois de fim de frase → nada (o ponto já pausa).
+    Teste 2026-12-01: cortar e colar silêncio soava emendado; com "…" a melodia variou mais (4,45→4,63 st)."""
+    t = re.sub(r"([.!?…][\"”']?)\s*" + _SHORT + r"\s*", r"\1 ", text or "", flags=re.I)
+    t = re.sub(r"[,;:]?\s*" + _SHORT + r"\s*", "… ", t, flags=re.I)
+    return t
+
+
 def parse(text):
     """→ {"segments": [{"text", "written", "speed", "gain"} | {"pause"}], "written": texto sem comandos}.
     "text" é o que a voz fala (com as pronúncias do ponto); "written" é o que foi escrito (para conferir)."""
