@@ -146,6 +146,11 @@ DIC.update({"esposa": "espôsa", "esposas": "espôsas", "esposo": "espôso", "es
             "pesa": "pésa", "reza": "réza", "despreza": "despréza", "estrela": "estrêla", "estrelas": "estrêlas",
             "cebola": "cebôla", "cebolas": "cebôlas", "tola": "tôla", "gota": "gôta", "gotas": "gôtas"})
 
+# "este" saía "ÉSTE" (aberto) em qualquer grafia com acento (Êste, Êstchi, Êsthe: F1 ~500 Hz, igual a "festa").
+# "Eiste" sai fechado (F1 335 Hz, igual a "esse"), com o leve "i" antes do s comum na fala brasileira. 2026-12-01
+DIC.update({"este": "eiste", "estes": "eistes", "deste": "deiste", "destes": "deistes", "neste": "neiste",
+            "nestes": "neistes"})
+
 COMPARATIVO = re.compile(r"(ior|lhor|menor)(es)?$")
 
 
