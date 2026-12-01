@@ -633,7 +633,7 @@ def naturalness(files):
 
 
 # ---------- narração ----------
-def speak(text, voice_id, speed=1.0, title=None, project=None):
+def speak(text, voice_id, speed=1.0, title=None, project=None, opts=None):
     """Põe uma narração na fila. Devolve o pedido (o arquivo sai em OUT quando ficar pronto)."""
     if voice(voice_id).get("status", "pronta") != "pronta":
         raise ValueError("essa voz ainda não está pronta")
@@ -648,6 +648,9 @@ def speak(text, voice_id, speed=1.0, title=None, project=None):
     jid = "n_" + uuid.uuid4().hex[:10]
     j = {"id": jid, "text": text, "voice": voice_id, "speed": float(speed or 1), "status": "na fila", "progress": 0,
          "title": title or comandos.plain(text)[:60], "created": time.time(), "project": project}
+    opts = {k: v for k, v in (opts or {}).items() if k in ("limit", "tones", "temperature")}   # testes A/B
+    if opts:
+        j["opts"] = opts
     with LOCK:
         js = jobs()
         js.append(j)
@@ -666,8 +669,11 @@ def _run(jid):
     from . import comandos, texto
     cmd = comandos.parse(j["text"])                               # [pausa 2], [devagar]…, palavra{pronúncia}
     P = pronunciations()
+    o = j.get("opts") or {}
     segs = [sg if "pause" in sg else dict(sg, text=texto.normalize(sg["text"], P))
-            for sg in cmd["segments"]]                            # números, datas, siglas → palavras faladas
+            for sg in cmd["segments"]]
+    if o.get("tones") is not True:                    # teste A/B 2026-12-01: o usuário escolheu SEM mexer na melodia
+        segs = [{k: v for k, v in sg.items() if k != "tone"} for sg in segs]   # ([question] continua pondo "?")                            # números, datas, siglas → palavras faladas
     # nomes com pronúncia própria: o whisper escreve do jeito dele ("Tônhi" → "Tony"), então a conferência aceita
     prons = [p for sg in cmd["segments"] for p in sg.get("prons", [])]
     prons += [(v, k) for k, v in P.items() if k.strip() and re.search(r"(?<!\w)" + re.escape(k.strip()) + r"(?!\w)",
@@ -677,7 +683,10 @@ def _run(jid):
     res = W.call({"op": "speak", "segments": [{"pause": sg["pause"]} if "pause" in sg else {"text": sg["text"]}
                                                for sg in segs], "wild": wild_said, "ref_audio": str(VOICES / v["id"] / "ref.wav"), "ref_text": v["ref_text"],
                   "out": str(raw), "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
-                  "temperature": v.get("temperature") or 0.7},   # 0,7: mais estável (teste: 99,8% de precisão)
+                  # padrão escolhido no teste A/B (2026-12-01, versão D): trechos de até 250 letras (menos emendas,
+                  # entonação mais ligada) e temperatura 0,5 (fala estável, para documentário sério)
+                  "temperature": o.get("temperature") or v.get("temperature") or 0.5,
+                  "limit": int(o.get("limit") or 250)},
                  lambda x: job_update(jid, progress=0.02 + 0.8 * x))
     job_update(jid, retries=res.get("retries", 0), issues=res.get("issues", []))
     job_update(jid, status="finalizando", progress=0.85)

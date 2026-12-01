@@ -1087,7 +1087,8 @@ def voz_jobs():
 
 @app.post("/api/voz/jobs")
 def voz_speak(body: dict):
-    return _sget(voz.speak, body.get("text"), body.get("voice"), body.get("speed", 1), body.get("title"), body.get("project"))
+    return _sget(voz.speak, body.get("text"), body.get("voice"), body.get("speed", 1), body.get("title"), body.get("project"),
+                 body.get("opts"))
 
 
 @app.delete("/api/voz/jobs/{jid}")

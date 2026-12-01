@@ -38,10 +38,8 @@ const CMDS = [
   ["Velocidade", "[velocidade 1,2]", "[/velocidade]", "Velocidade exata do trecho, de 0,5 a 2"],
   ["Baixo", "[baixo]", "[/baixo]", "Volume mais baixo (−6 dB) no trecho"],
   ["Alto", "[alto]", "[/alto]", "Volume mais alto (+4 dB) no trecho"],
-  ["Sério", "[serious]", "[/serious]", "Entonação séria: voz mais grave, melodia contida, fim da frase caindo"],
-  ["Calmo", "[calm]", "[/calm]", "Entonação calma: mais grave, melodia suave e um pouco mais lenta"],
-  ["Curioso", "[curious]", "[/curious]", "Entonação curiosa: melodia mais viva e final subindo"],
-  ["Pergunta", "[question]", "[/question]", "Entonação de pergunta: cada frase termina subindo (e ganha “?”)"],
+  
+  ["Pergunta", "[question]", "[/question]", "Cada frase do trecho termina com “?”, para a voz entonar como pergunta"],
   ["Pronúncia", "", "{como fala}", "Selecione uma palavra: Nando{Nândo}. Vale só nesse ponto"],
 ];
 
@@ -121,7 +119,7 @@ function render() {
           <b>[pausa]</b> 1 s de silêncio · <b>[pausa 2]</b> ou <b>[pausa 0,5]</b> o tempo que quiser (até 10 s)<br>
           <b>[devagar]</b>…<b>[/devagar]</b> · <b>[rápido]</b>…<b>[/rápido]</b> · <b>[velocidade 1,3]</b>…<b>[/velocidade]</b> velocidade só no trecho<br>
           <b>[baixo]</b>…<b>[/baixo]</b> · <b>[alto]</b>…<b>[/alto]</b> volume só no trecho · <b>[normal]</b> volta tudo ao padrão<br>
-          <b>[serious]</b>…<b>[/serious]</b> · <b>[calm]</b>…<b>[/calm]</b> · <b>[curious]</b>…<b>[/curious]</b> · <b>[question]</b>…<b>[/question]</b> entonação do trecho (também [sério], [calmo], [curioso], [pergunta])<br>
+          <b>[question]</b>…<b>[/question]</b> frases do trecho terminam com “?” (entonação de pergunta) · [serious], [calm], [curious] são aceitos mas não mudam a voz (mexer na melodia deixava robótico)<br>
           <b>palavra{como fala}</b> pronúncia só naquele ponto, ex.: Nando{Nândo}<br>
           Sem o fechamento, o comando vale até o fim do texto. Os comandos não são falados e não contam na conferência.</div>
         <div class="bar2" style="margin-top:10px">

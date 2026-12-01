@@ -105,7 +105,17 @@ GOOD = 1.0                                        # só aceita de primeira se o 
 def trim(a, sr):
     """Tira silêncio sobrando no começo/fim, mantendo a respiração natural."""
     nz = np.nonzero(np.abs(a) > 0.01)[0]
-    return a[max(0, nz[0] - int(0.03 * sr)): nz[-1] + int(0.08 * sr)] if len(nz) else a
+    if not len(nz):
+        return a
+    a = a[max(0, nz[0] - int(0.03 * sr)): nz[-1] + int(0.15 * sr)].copy()   # 0,15 s: o fim da palavra decai sem cortar
+    fade_out(a, sr, 30)
+    return a
+
+
+def fade_out(a, sr, ms=25):
+    n = min(len(a), int(sr * ms / 1000))
+    if n:
+        a[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
 
 
 def fade(a, sr, ms=8):
@@ -265,6 +275,9 @@ def handle(req):
         # (Gerar cada pedaço separado soava robótico: cada frase saía com entonação de frase solta.)
         from app.texto import words_for_check
         seg_text = {si: sg["text"].strip() for si, sg in enumerate(segs) if "pause" not in sg and sg["text"].strip()}
+        for si in list(seg_text):                       # pausa no meio da frase: vírgula para a voz fechar a frase ali
+            if si + 1 < len(segs) and "pause" in segs[si + 1] and not re.search(r"[.,;:!?…]$", seg_text[si]):
+                seg_text[si] += ","                     # (sem ela o corte caía dentro da palavra: "confirma|m")
         if not seg_text:
             raise ValueError("texto vazio")
         full = " ".join(seg_text[si] for si in sorted(seg_text))
@@ -275,7 +288,7 @@ def handle(req):
             elif si in seg_text:
                 events.append((nw, "text", si, 0.0))
                 nw += len(words_for_check(seg_text[si]))
-        plan = [(0, c, pz) for c, pz in split_text(full)]
+        plan = [(0, c, pz) for c, pz in split_text(full, int(req.get("limit") or 120))]
         sr, pieces, retries, issues = m.sample_rate, [], 0, []
         chk = req.get("check")                          # conferência: whisper ouve cada trecho
         tries = int(req.get("tries", 5)) if chk else 1
@@ -367,7 +380,12 @@ def handle(req):
             t, have = cut_at(b)
             i = max(last, int(t * sr))
             if i > last:                                # fala até o corte (pertence ao segmento atual)
-                out.append(a[last:i])
+                piece = a[last:i].copy()
+                if kind == "pause":                     # corte para pausa: esmaece em vez de parar seco
+                    fade_out(piece, sr, 25)
+                if last > 0:
+                    fade(piece, sr, 10)
+                out.append(piece)
                 regions.append({"seg": cur if cur is not None else si, "kind": "speech", "s": opos, "e": opos + i - last})
                 opos += i - last; last = i
             if kind == "pause":                         # completa o silêncio que já existe até a duração pedida
@@ -378,7 +396,10 @@ def handle(req):
             else:
                 cur = si
         if last < len(a):
-            out.append(a[last:])
+            piece = a[last:].copy()
+            if last > 0:
+                fade(piece, sr, 10)
+            out.append(piece)
             regions.append({"seg": cur if cur is not None else 0, "kind": "speech", "s": opos, "e": opos + len(a) - last})
         a = np.concatenate(out)
         req["_retries"], req["_issues"] = retries, issues
