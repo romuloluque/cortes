@@ -234,7 +234,7 @@ onde quanto quanta quantos quantas cada numa duma dela dele delas deles nela nel
 sobre ante após perante mesmo mesma tudo nada algo alguém ninguém isso isto aquilo outro outra outros outras
 tanto tanta muito muita muitos muitas pouco pouca seu sua seus suas meu minha teu tua nosso nossa nossos nossas
 este esta estes estas esse essa esses essas aquele aquela aqueles aquelas ele ela eles elas você vocês
-lhe lhes nos vos mim ti si""".split())
+lhe lhes nos vos mim ti si aos""".split())
 ESTRANGEIRO = re.compile(r"[kwy]|sh|th|ck|ph|oo|ee|[^aeiouáéíóúâêôãõàçrlzsmxn]$|[^aeiou]h(?<![cln]h)|"
                          r"([bcdfgjptv])\1|^[^aeiou]*$")
 
@@ -253,7 +253,7 @@ def _nuclei(w):
             if j < n and w[j] in "iu" and c != w[j]:
                 rest = w[j + 1:]
                 hiato = rest.startswith("nh") or (rest[:1] and rest[0] in "lmnrz" and
-                                                  (len(rest) == 1 or rest[1] not in VOG))
+                                                  (len(rest) == 1 or rest[1] not in VOG) and not rest.startswith("rr"))
                 if rest == "u":                            # "caiu", "saiu", "recaiu": ca-IU, o i é a tônica
                     hiato = True
                 if not hiato:                              # "saia" = sai-a, "praia", "cheio": ditongo
@@ -300,7 +300,8 @@ def stress(w):
         # a/i/u: o timbre não muda, só a sílaba. A voz já acerta a sílaba das palavras regulares; o acento só
         # atrapalhava ("ânos" saiu "ónos", "minútos" soava forçado — 2026-12-01). Marca só o HIATO, que a voz
         # juntava numa sílaba: fío, saía, caíu, vazío, rúa.
-        hiato = (a and w[a - 1] in VOG) or (b - a == 1 and b < len(w) and w[b] in VOG)
+        semi = a >= 2 and w[a - 1] == "u" and w[a - 2] in "qg"        # qu/gu: o u não é vogal (quase, aqui)
+        hiato = (a and w[a - 1] in VOG and not semi) or (b - a == 1 and b < len(w) and w[b] in VOG)
         if not hiato:
             return None
     if v == "a":
