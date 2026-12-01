@@ -709,10 +709,13 @@ def _tempo(x):
 TONES = {
     # sério/calmo NÃO achatam a melodia (range ~1): com 0,6–0,7 uma narração inteira em [serious] ficou robótica
     # (variação 3,5 semitons contra 4,4–5 das naturais, 2026-11-30)
-    "serio":    {"shift": -0.8, "range": 0.95, "end": -1.0, "flat": 0.0, "tempo": 0.98, "gain": 0.0},
-    "calmo":    {"shift": -0.6, "range": 0.92, "end": -0.5, "flat": 0.0, "tempo": 0.95, "gain": -1.5},
-    "curioso":  {"shift": 0.7, "range": 1.2, "end": 2.5, "flat": 0.6, "tempo": 1.02, "gain": 0.0},
-    "pergunta": {"shift": 0.5, "range": 1.1, "end": 4.0, "flat": 0.95, "tempo": 1.0, "gain": 0.0},
+    # Cada passada do praat tira naturalidade (UTMOS −0,1 só de reprocessar, −0,3 com mudança; 2026-12-01), então
+    # a melodia SÓ é mexida no fim da última frase do trecho (janela END_S); o resto do áudio fica intocado.
+    # Sério/calmo não mudam altura nem faixa (shift 0, range 1): ficaram robóticos numa narração inteira.
+    "serio":    {"shift": 0.0, "range": 1.0, "end": -1.0, "flat": 0.0, "tempo": 0.98, "gain": 0.0},
+    "calmo":    {"shift": 0.0, "range": 1.0, "end": 0.0, "flat": 0.0, "tempo": 0.95, "gain": -1.5},
+    "curioso":  {"shift": 0.0, "range": 1.0, "end": 2.5, "flat": 0.6, "tempo": 1.02, "gain": 0.0},
+    "pergunta": {"shift": 0.0, "range": 1.0, "end": 4.0, "flat": 0.95, "tempo": 1.0, "gain": 0.0},
 }
 END_S = 0.45      # duração do movimento no fim da frase; "flat" desfaz a queda de frase afirmativa antes de subir
 
@@ -721,6 +724,7 @@ def apply_tones(path, segs, regions):
     """Muda a melodia (praat, overlap-add) só nos trechos com entonação e cola de volta com 15 ms de transição."""
     todo = [(r["s"], r["e"], TONES[segs[r["seg"]]["tone"]]) for r in regions
             if r["kind"] == "speech" and r["seg"] < len(segs) and segs[r["seg"]].get("tone") in TONES]
+    todo = [x for x in todo if x[2]["end"] or x[2]["flat"] or x[2]["shift"] or x[2]["range"] != 1]
     if not todo:
         return
     import numpy as np
@@ -734,7 +738,7 @@ def apply_tones(path, segs, regions):
            for i in range(1, int(call(tier, "Get number of points")) + 1)]
     st = lambda f: 12 * np.log2(f / 100.0)
     hz = lambda v: 100.0 * 2 ** (v / 12)
-    new = dict(pts)
+    new, win = dict(pts), []
     for s0, e0, T in todo:
         inside = [(t, f) for t, f in pts if s0 <= t <= e0]
         if not inside:
@@ -749,6 +753,7 @@ def apply_tones(path, segs, regions):
         if not voiced:
             continue
         t_last = voiced[-1][1]                                    # fim da última sílaba de verdade
+        win.append((t_last - END_S - 0.08, t_last + 0.12))       # só esse pedaço é trocado pelo reprocessado
         mv = lambda f: med + (st(f) - med) * T["range"] + T["shift"]
         before = [f for t, f in inside if t <= t_last - END_S] or [inside[0][1]]
         v0 = mv(before[-1])                                       # altura onde começa o fim da frase
@@ -767,7 +772,7 @@ def apply_tones(path, segs, regions):
     y = call(manip, "Get resynthesis (overlap-add)").values[0]
     y = np.pad(y, (0, max(0, len(x) - len(y))))[:len(x)]
     fade = int(0.015 * sr)
-    for s0, e0, _ in todo:
+    for s0, e0 in win:
         a, b = max(0, int(s0 * sr)), min(len(x), int(e0 * sr))
         if b - a < 2 * fade:
             continue
