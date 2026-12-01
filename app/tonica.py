@@ -309,6 +309,9 @@ def stress(w):
         acc = "í" if v == "i" else "ú"
     else:
         dip = w[a:b]
+        if dip == "ou":
+            # "ou" é sempre fechado, não precisa marcar — e "matôu" a voz lia "matêl" (3 de 3); "matou" sai certo
+            return None
         if nasal or dip in ("ei", "eu", "ou", "oi"):
             acc = "ê" if v == "e" else "ô"
         else:

@@ -12,9 +12,9 @@ from num2words import num2words
 
 MESES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro",
          "novembro", "dezembro"]
-LETRAS = {"a": "á", "b": "bê", "c": "cê", "d": "dê", "e": "é", "f": "éfe", "g": "gê", "h": "agá", "i": "i", "j": "jota",
+LETRAS = {"a": "á", "b": "bê", "c": "cê", "d": "dê", "e": "é", "f": "éfe", "g": "gê", "h": "agá", "i": "í", "j": "jota",
           "k": "cá", "l": "éle", "m": "ême", "n": "êne", "o": "ó", "p": "pê", "q": "quê", "r": "érre", "s": "ésse",
-          "t": "tê", "u": "u", "v": "vê", "w": "dáblio", "x": "xis", "y": "ípsilon", "z": "zê"}
+          "t": "tê", "u": "ú", "v": "vê", "w": "dáblio", "x": "xis", "y": "ípsilon", "z": "zê"}
 # siglas que se falam como palavra (não soletrar)
 FALA = {"EUA": "Estados Unidos", "UE": "União Europeia", "RJ": "Rio de Janeiro", "SP": "São Paulo", "BH": "Belo Horizonte",
         "IA": "í á", "TV": "tê vê", "PC": "pê cê", "CEO": "cê é ó", "DJ": "dí djêi", "MC": "ême cê", "VAR": "var"}
