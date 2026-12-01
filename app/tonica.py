@@ -186,6 +186,11 @@ def apply(text):
     text = unicodedata.normalize("NFC", text or "")
     toks = list(WORD.finditer(text))
     out, last = [], 0
+    # nomes próprios: palavra que aparece com maiúscula no MEIO de uma frase; no começo de frase também não mexe
+    # ("Geórge Hodel", "Margolís" saíam acentuados por estarem no início da frase)
+    nomes = {m.group(0).lower() for m in toks if m.group(0)[:1].isupper() and m.start()
+             and re.search(r"(^|[.!?:\n…\]])[\s\"'“(]*$", text[:m.start()]) is None}
+    nomes -= {m.group(0) for m in toks if m.group(0).islower()}   # "Trinta e Nove" não faz de "nove" um nome
     for n, m in enumerate(toks):
         w = m.group(0)
         lw = w.lower()
@@ -203,7 +208,7 @@ def apply(text):
             else:
                 new = DIC.get(lw) or _rule(lw)
                 start = not n or re.search(r"(^|[.!?:\n…\]])[\s\"'“(]*$", text[:m.start()]) is not None
-                if not new and (w.islower() or (start and w[1:].islower())):   # nome no meio da frase: não mexe
+                if not new and (w.islower() or (start and w[1:].islower() and lw not in nomes)):   # nome no meio da frase: não mexe
                     new = stress(lw)
         out.append(text[last:m.start()])
         res = _case(w, new) if new and new != lw else w
