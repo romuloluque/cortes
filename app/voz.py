@@ -648,7 +648,7 @@ def speak(text, voice_id, speed=1.0, title=None, project=None, opts=None):
     jid = "n_" + uuid.uuid4().hex[:10]
     j = {"id": jid, "text": text, "voice": voice_id, "speed": float(speed or 1), "status": "na fila", "progress": 0,
          "title": title or comandos.plain(text)[:60], "created": time.time(), "project": project}
-    opts = {k: v for k, v in (opts or {}).items() if k in ("limit", "tones", "temperature")}   # testes A/B
+    opts = {k: v for k, v in (opts or {}).items() if k in ("limit", "tones", "temperature", "tonica")}   # testes A/B
     if opts:
         j["opts"] = opts
     with LOCK:
@@ -670,7 +670,7 @@ def _run(jid):
     cmd = comandos.parse(j["text"])                               # [pausa 2], [devagar]…, palavra{pronúncia}
     P = pronunciations()
     o = j.get("opts") or {}
-    segs = [sg if "pause" in sg else dict(sg, text=texto.normalize(sg["text"], P))
+    segs = [sg if "pause" in sg else dict(sg, text=texto.normalize(sg["text"], P if o.get("tonica", True) else None, o.get("tonica", True)))
             for sg in cmd["segments"]]
     if o.get("tones") is not True:                    # teste A/B 2026-12-01: o usuário escolheu SEM mexer na melodia
         segs = [{k: v for k, v in sg.items() if k != "tone"} for sg in segs]   # ([question] continua pondo "?")                            # números, datas, siglas → palavras faladas

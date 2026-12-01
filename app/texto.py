@@ -131,7 +131,7 @@ class m2:                                         # imita um match para reaprove
         return self.w
 
 
-def normalize(text, dictionary=None):
+def normalize(text, dictionary=None, tonica=True):
     t = unicodedata.normalize("NFC", text or "")
     for k, v in (dictionary or {}).items():       # pronúncias do usuário primeiro (palavra inteira, sem maiúsculas)
         if k.strip():
@@ -161,8 +161,10 @@ def normalize(text, dictionary=None):
                            else _n(_num(m.group(1)), fem=_feminine(m.group(3) or ""))) + (m.group(2) or "")), t)
     t = re.sub(r"\s+([,.!?;:])", r"\1", t)
     t = re.sub(r"[ \t]+", " ", t)
-    from . import tonica
-    return tonica.apply(t.strip())                # é/ê, ó/ô na tônica: "orcas" → "órcas", "controle" → "contrôle"
+    if not tonica:                                # teste A/B (opts tonica=False)
+        return t.strip()
+    from . import tonica as _t
+    return _t.apply(t.strip())                # é/ê, ó/ô na tônica: "orcas" → "órcas", "controle" → "contrôle"
 
 
 def words_for_check(text):
