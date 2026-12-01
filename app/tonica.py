@@ -304,7 +304,7 @@ def stress(w):
         # juntava numa sílaba: fío, saía, caíu, vazío, rúa.
         semi = a >= 2 and w[a - 1] == "u" and w[a - 2] in "qg"        # qu/gu: o u não é vogal (quase, aqui)
         hiato = (a and w[a - 1] in VOG and not semi) or (b - a == 1 and b < len(w) and w[b] in VOG)
-        if not hiato:
+        if not hiato or v == "a":          # "a" nunca precisou (oficiáis, ampliádas eram só ruído)
             return None
     if v == "a":
         acc = "â" if nasal else "á"
@@ -316,12 +316,13 @@ def stress(w):
             # "ou" é sempre fechado, não precisa marcar — e "matôu" a voz lia "matêl" (3 de 3); "matou" sai certo
             return None
         if nasal or dip in ("ei", "eu", "ou", "oi"):
-            acc = "ê" if v == "e" else "ô"
-        else:
-            op = _espeak_open(w)
-            if op is None:
-                return None
-            acc = ("é" if op else "ê") if v == "e" else ("ó" if op else "ô")
+            return None      # fechada de qualquer jeito: a voz já acerta, e a marca atrapalhava (matôu→"matêl")
+        op = _espeak_open(w)
+        if not op:
+            # fechada: não marca. Nos testes a marca ê/ô em palavra comum PIORAVA ("estêve" saiu aberto 2 de 3,
+            # "esteve" fechado 3 de 3). Fechada que a voz erra vai nas listas (contrôle, FALA) ou nas pronúncias.
+            return None
+        acc = "é" if v == "e" else "ó"
     return w[:a] + acc + w[a + 1:]
 
 
