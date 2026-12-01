@@ -135,7 +135,9 @@ def normalize(text, dictionary=None):
     t = unicodedata.normalize("NFC", text or "")
     for k, v in (dictionary or {}).items():       # pronúncias do usuário primeiro (palavra inteira, sem maiúsculas)
         if k.strip():
-            t = re.sub(r"(?<!\w)" + re.escape(k.strip()) + r"(?!\w)", v, t, flags=re.I)
+            t = re.sub(r"(?<!\w)" + re.escape(k.strip()) + r"(?!\w)",       # mantém a maiúscula do início
+                       lambda m, v=v: v[:1].upper() + v[1:] if m.group(0)[:1].isupper() and v[:1].islower() else v, t,
+                       flags=re.I)
     t = re.sub(r"https?://\S+|www\.\S+", "", t)
     t = re.sub(r"[\U0001F000-\U0001FFFF☀-➿️‍]", "", t)      # emojis
     t = re.sub(r"@(\w+)", r"arroba \1", t)
