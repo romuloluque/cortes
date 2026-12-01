@@ -201,7 +201,8 @@ def apply(text):
                 if not new and (w.islower() or (start and w[1:].islower())):   # nome no meio da frase: não mexe
                     new = stress(lw)
         out.append(text[last:m.start()])
-        out.append(_case(w, new) if new and new != lw else w)
+        res = _case(w, new) if new and new != lw else w
+        out.append(trema(lw, res))
         last = m.end()
     out.append(text[last:])
     return "".join(out)
@@ -293,3 +294,21 @@ def stress(w):
                 return None
             acc = ("é" if op else "ê") if v == "e" else ("ó" if op else "ô")
     return w[:a] + acc + w[a + 1:]
+
+
+# ---------- trema (u pronunciado em qu/gu + e/i) ----------
+# A reforma de 2009 tirou o trema, mas o u continua falado: "cinquenta" é cin-KWEN-ta. A voz lia "cinkênta".
+# Só no texto falado, essas palavras voltam a ter ü (grafia antiga, muito presente no que o modelo aprendeu).
+TREMA_RAIZ = """cinquent frequen frequent consequen sequen sequel tranquil eloquen delinquen quinquen quinquag equestr
+equidade equin linguic linguist bilingu trilingu aguent unguent pingui sagui arguir arguis argui ambiguidade
+contiguidade exiguidade ubiquidade iniquidade antiguidade""".split()
+_TREMA = re.compile(r"^(?:" + "|".join(TREMA_RAIZ) + r")")
+
+
+def trema(orig_lower, w):
+    """Põe ü no qu/gu falado das palavras de TREMA_RAIZ. orig_lower = palavra escrita (minúscula, sem acento novo)."""
+    base = unicodedata.normalize("NFKD", orig_lower)
+    base = "".join(c for c in base if not unicodedata.combining(c))
+    if not _TREMA.search(base):
+        return w
+    return re.sub(r"([qgQG])u(?=[eiéêíEI])", r"\1ü", w, count=1)
