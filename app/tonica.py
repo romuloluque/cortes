@@ -179,6 +179,9 @@ WORD = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]+")
 def _case(orig, new):
     if orig.isupper() and len(orig) > 1:
         return new.upper()
+    if orig[0].isupper() and new[0] in "êô":
+        # Ê/Ô MAIÚSCULO a voz lê aberto: "Êle" saiu "éle" 3 de 3; "êle" e "Ele" saíram fechados 3 de 3 (2026-12-01)
+        return new
     return new[0].upper() + new[1:] if orig[0].isupper() else new
 
 

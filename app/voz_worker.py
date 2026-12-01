@@ -235,21 +235,39 @@ def _rms10(a, sr):
 
 
 def cut_point(a, sr, t1, t2):
-    """Onde abrir um corte entre duas palavras (instantes t1 < t2): no meio do silêncio entre elas, ou no ponto
-    mais baixo. → (corte_s, silêncio_que_já_existe_s)"""
+    """Onde abrir um corte entre duas palavras (instantes t1 < t2, do DTW, que erra ~0,2 s): no MAIOR silêncio
+    perto da fronteira. A janela vai além de t2 porque o tempo do DTW às vezes cai antes do fim real da palavra,
+    e o corte entrava nela ("O no|me"). → (corte_s, silêncio_que_já_existe_s)"""
     r = _rms10(a, sr)
     thr = max(0.002, float(np.abs(a).max()) * 0.006)    # ~ −44 dB do pico: o que soa como silêncio
-    lo, hi = int(max(0, min(t1, t2)) * 100), int(max(t1, t2) * 100) + 1
+    t1, t2 = min(t1, t2), max(t1, t2)
+    lo, hi = int(max(0, t1) * 100), int((t2 + 0.45) * 100) + 1
     lo, hi = max(0, min(lo, len(r) - 1)), max(1, min(hi, len(r)))
-    k = lo + int(np.argmin(r[lo:hi])) if hi > lo else lo
-    if r[k] >= thr:
-        return k / 100 + 0.005, 0.0
-    q0 = q1 = k
-    while q0 > 0 and r[q0 - 1] < thr:
-        q0 -= 1
-    while q1 < len(r) - 1 and r[q1 + 1] < thr:
-        q1 += 1
-    return (q0 + q1 + 1) / 200, (q1 + 1 - q0) / 100
+    if hi <= lo:
+        return lo / 100, 0.0
+    w = r[lo:hi]
+    for th in (thr, thr * 2.5, thr * 6):               # silêncio de verdade; senão respiração/ponto mais baixo
+        quiet = w < th
+        runs, k = [], 0
+        while k < len(w):
+            if quiet[k]:
+                j = k
+                while j + 1 < len(w) and quiet[j + 1]:
+                    j += 1
+                runs.append((j - k + 1, k, j)); k = j + 1
+            else:
+                k += 1
+        runs = [x for x in runs if x[0] >= 4 or th == thr * 6]   # ≥40 ms, menos no último recurso
+        if runs:
+            n, q0, q1 = max(runs, key=lambda x: (x[0], -abs((lo + x[1]) / 100 - t2)))
+            q0 += lo; q1 += lo
+            while q0 > 0 and r[q0 - 1] < th:            # estende o silêncio inteiro, mesmo fora da janela
+                q0 -= 1
+            while q1 < len(r) - 1 and r[q1 + 1] < th:
+                q1 += 1
+            return (q0 + q1 + 1) / 200, ((q1 + 1 - q0) / 100 if th == thr else 0.0)
+    k = lo + int(np.argmin(w))
+    return k / 100 + 0.005, 0.0
 
 
 def handle(req):
