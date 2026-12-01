@@ -294,6 +294,8 @@ def stress(w):
     oxi = re.search(r"([rlzx]|[iu]s?|[iu]m|[iu]ns|ns)$", w) and not re.search(r"(em|ens)$", w)
     a, b = nuc[-1] if oxi else nuc[-2]
     v, rest = w[a], w[b:]
+    if w[max(0, a - 2):a] == "sc":
+        return None          # "nascêu" a voz lia "naskêu" (3 de 3); "nasceu" sai certo — não marca depois de sc
     nasal = b - a == 1 and (rest[:1] in ("m", "n") and not rest.startswith("nh") or rest.startswith("nh") and v != "i")
     # ditongo antes de m/n não fica nasal: "trauma" = tráuma, "reuma"
     if v in "aiu":
