@@ -296,6 +296,13 @@ def stress(w):
     v, rest = w[a], w[b:]
     nasal = b - a == 1 and (rest[:1] in ("m", "n") and not rest.startswith("nh") or rest.startswith("nh") and v != "i")
     # ditongo antes de m/n não fica nasal: "trauma" = tráuma, "reuma"
+    if v in "aiu":
+        # a/i/u: o timbre não muda, só a sílaba. A voz já acerta a sílaba das palavras regulares; o acento só
+        # atrapalhava ("ânos" saiu "ónos", "minútos" soava forçado — 2026-12-01). Marca só o HIATO, que a voz
+        # juntava numa sílaba: fío, saía, caíu, vazío, rúa.
+        hiato = (a and w[a - 1] in VOG) or (b - a == 1 and b < len(w) and w[b] in VOG)
+        if not hiato:
+            return None
     if v == "a":
         acc = "â" if nasal else "á"
     elif v in "iu":
