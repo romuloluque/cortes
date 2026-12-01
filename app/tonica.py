@@ -246,6 +246,8 @@ def _nuclei(w):
                 rest = w[j + 1:]
                 hiato = rest.startswith("nh") or (rest[:1] and rest[0] in "lmnrz" and
                                                   (len(rest) == 1 or rest[1] not in VOG))
+                if rest == "u":                            # "caiu", "saiu", "recaiu": ca-IU, o i é a tônica
+                    hiato = True
                 if not hiato:                              # "saia" = sai-a, "praia", "cheio": ditongo
                     j += 1
             out.append((i, j))
@@ -284,7 +286,8 @@ def stress(w):
     oxi = re.search(r"([rlzx]|[iu]s?|[iu]m|[iu]ns|ns)$", w) and not re.search(r"(em|ens)$", w)
     a, b = nuc[-1] if oxi else nuc[-2]
     v, rest = w[a], w[b:]
-    nasal = rest[:1] in ("m", "n") and not rest.startswith("nh") or rest.startswith("nh") and v != "i"
+    nasal = b - a == 1 and (rest[:1] in ("m", "n") and not rest.startswith("nh") or rest.startswith("nh") and v != "i")
+    # ditongo antes de m/n não fica nasal: "trauma" = tráuma, "reuma"
     if v == "a":
         acc = "â" if nasal else "á"
     elif v in "iu":
