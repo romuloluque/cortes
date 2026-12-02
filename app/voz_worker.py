@@ -50,19 +50,21 @@ def model(kind):
 
 
 def _pause(chunk):
-    """Pausa depois do trecho conforme a pontuação (vírgula curta, ponto média, reticências longa)."""
+    """Silêncio ACRESCENTADO depois do trecho (a cauda de 0,15 s do trim já fica). Medido no narrador do ElevenLabs
+    (2026-12-02): depois de ponto ~0,27–0,33 s no total, reticências ~0,35, pergunta ~0,3, parágrafo ~0,66. Antes
+    somava ~0,5 s em todo ponto e a narração saía picada (34 blocos contra 22 do ElevenLabs na mesma história)."""
     c = chunk.rstrip("\"'”) ")
-    if c.endswith("..."):
-        return 0.45
-    if c[-1:] in "?!":
-        return 0.36
-    if c[-1:] == ".":
-        return 0.32
-    if c[-1:] in ";:":
+    if c.endswith(("...", "…")):
         return 0.22
-    if c[-1:] == ",":
+    if c[-1:] in "?!":
+        return 0.16
+    if c[-1:] == ".":
         return 0.12
-    return 0.08
+    if c[-1:] in ";:":
+        return 0.10
+    if c[-1:] == ",":
+        return 0.04
+    return 0.03
 
 
 def split_text(text, limit=120):
@@ -84,7 +86,7 @@ def split_text(text, limit=120):
         if buf:
             out.append([buf, _pause(buf)])
         if out:
-            out[-1][1] = max(out[-1][1], 0.6)          # pausa maior entre parágrafos
+            out[-1][1] = max(out[-1][1], 0.45)         # entre parágrafos (~0,66 s com a cauda, como o narrador de referência)
     if out:
         out[-1][1] = 0.0
     return out
@@ -144,6 +146,59 @@ def quality(a, sr, text, chk):
 
 BATCH_S = 27.0                                     # o whisper ouve 30 s de uma vez: junta trechos até ~27 s
 GAP_S = 0.7                                       # silêncio entre os trechos juntados
+
+
+def _f0(a, sr, hop=0.01):
+    """Altura da voz por quadro (autocorrelação normalizada, 60–300 Hz); 0 = sem voz."""
+    import scipy.signal as sg
+    x = sg.resample_poly(a.astype(np.float64), 8000, sr); fs = 8000
+    w, h = int(0.04 * fs), int(hop * fs); lo, hi = int(fs / 300), int(fs / 60)
+    out = []
+    for k in range(0, len(x) - w, h):
+        f = x[k:k + w] - x[k:k + w].mean(); e = (f ** 2).sum()
+        if e < 1e-6:
+            out.append(0.0); continue
+        c = np.correlate(f, f, "full")[w - 1:] / e
+        j = lo + int(np.argmax(c[lo:hi]))
+        out.append(fs / j if c[j] > 0.45 else 0.0)
+    return np.array(out)
+
+
+def prosody_score(a, sr):
+    """Quanto a melodia do trecho parece de narrador (maior = melhor). Medido no narrador do ElevenLabs
+    (2026-12-02): frase começa mais alta e desce (~+2,5 st do início ao fim), faixa ~10 st, poucos saltos.
+    Penaliza: começo baixo, frase sem queda ou com queda exagerada, faixa estreita/larga demais, saltos e estalos.
+    (Erros de oitava do medidor são corrigidos antes; saltos só contam entre quadros vozeados vizinhos.)"""
+    f = _f0(a, sr); v = f > 0
+    if v.sum() < 30:
+        return -9.0
+    med = np.median(f[v]); st = np.where(v, 12 * np.log2(np.maximum(f, 1) / med), np.nan)
+    for k in np.nonzero(v)[0]:                         # dobra de oitava: >9 st da mediana local → corrige
+        loc = np.nanmedian(st[max(0, k - 15):k + 16])
+        while st[k] - loc > 9: st[k] -= 12
+        while loc - st[k] > 9: st[k] += 12
+    sm = st.copy()
+    for k in np.nonzero(v)[0]:
+        sm[k] = np.nanmedian(st[max(0, k - 2):k + 3])
+    # avalia FRASE por frase (trechos vozeados separados por ≥0,25 s sem voz) e tira a média; o 1º começo pesa mais
+    frs, cur, gap = [], [], 0
+    for k in range(len(f)):
+        if v[k]:
+            if gap >= 25 and len(cur) > 30: frs.append(np.array(cur)); cur = []
+            cur.append(sm[k]); gap = 0
+        else:
+            gap += 1
+    if len(cur) > 30: frs.append(np.array(cur))
+    if not frs:
+        return -9.0
+    tot = 0.0
+    for n, y in enumerate(frs):
+        L = len(y); ini, fim = y[:L // 4].mean(), y[-L // 4:].mean()
+        faixa = np.percentile(y, 90) - np.percentile(y, 10)
+        d = np.abs(np.diff(y)); saltos = (d > 2.5).mean(); estalos = int((d > 6).sum())
+        sc = -abs((ini - fim) - 3.0) / 2 - abs(faixa - 9) / 3 - 15 * saltos - 0.7 * estalos + 0.5 * min(ini, 4)
+        tot += sc * (1.5 if n == 0 else 1.0)
+    return float(tot / (len(frs) + 0.5))
 
 
 def check_batch(items, sr, chk, wild=()):
@@ -314,25 +369,31 @@ def handle(req):
         if req.get("temperature"):
             kw["temperature"] = float(req["temperature"])
 
+        takes = max(1, int(req.get("takes") or 1))      # versões por trecho: fica a de melodia mais "de narrador"
+
         def solve(texts, rounds, prog=None):
-            """Gera todos, confere em lote e refaz só os reprovados (até `rounds` vezes). → [(nota, áudio, ouvido)]"""
+            """Gera todos, confere em lote e refaz só os reprovados (até `rounds` vezes). → [(nota, áudio, ouvido)]
+            Com takes>1, a 1ª rodada gera várias versões de cada trecho; entre as que acertaram o texto, ganha a de
+            melhor melodia (prosody_score)."""
             nonlocal retries
             best, pending = [None] * len(texts), list(range(len(texts)))
             for r in range(rounds):
                 made = []
                 for i in pending:
-                    made.append((i, trim(gen(m, texts[i], **kw), sr), texts[i]))
-                    prog and prog(r, len(made), len(pending))
-                res = check_batch(made, sr, chk, req.get("wild") or ()) if chk else {i: (1.0, t) for i, _, t in made}
-                for i, a, _ in made:
-                    sc, heard = res[i]
-                    if best[i] is None or sc > best[i][0]:
-                        best[i] = (sc, a, heard)
+                    for t in range(takes if r == 0 else 1):
+                        made.append(((i, t), trim(gen(m, texts[i], **kw), sr), texts[i]))
+                    prog and prog(r, len(made) // (takes if r == 0 else 1), len(pending))
+                res = check_batch(made, sr, chk, req.get("wild") or ()) if chk else {k: (1.0, t) for k, _, t in made}
+                for (i, t), a, _ in made:
+                    sc, heard = res[(i, t)]
+                    pr = prosody_score(a, sr) if takes > 1 else 0.0
+                    if best[i] is None or (sc, pr) > (best[i][0], best[i][3]):
+                        best[i] = (sc, a, heard, pr)
                 pending = [i for i in pending if best[i][0] < GOOD]
                 if not pending:
                     break
                 retries += len(pending) if r < rounds - 1 else 0
-            return best
+            return [b[:3] for b in best]
 
         idx = [n for n, (_, c, _) in enumerate(plan) if c is not None]
         texts = [plan[n][1] for n in idx]

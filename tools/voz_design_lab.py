@@ -22,7 +22,16 @@ D = {
  "br_contador": "Homem brasileiro de meia-idade contando uma história de mistério, sotaque carioca leve, português do Brasil "
                 "bem pronunciado. Voz grave e próxima do microfone, tom baixo e tenso, ritmo variado, pausas naturais e respiração.",
 }
+D3 = {
+ "br_expressivo": "Homem brasileiro de meia-idade, sotaque carioca leve, português do Brasil bem pronunciado, contando um caso "
+                  "real de mistério para uma plateia. Voz grave e próxima do microfone. Entonação muito expressiva: sobe na "
+                  "expectativa, desce e quase sussurra nas revelações, respira entre as frases, ritmo variado, pausas dramáticas.",
+ "br_cinema": "Narrador brasileiro de trailer e documentário investigativo, homem de quarenta e poucos anos, sotaque do Rio de "
+              "Janeiro suave. Voz grave e quente, interpretação humana e emotiva, melodia rica que sobe e desce, finais de frase "
+              "suaves e baixos, respiração audível, tensão crescente.",
+}
 if len(sys.argv) > 3 and sys.argv[3] == "v1": D = D0
+if len(sys.argv) > 3 and sys.argv[3] == "v3": D = D3
 m = model("design")
 for k, d in D.items():
     for r in range(n):
