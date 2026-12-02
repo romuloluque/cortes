@@ -648,7 +648,7 @@ def speak(text, voice_id, speed=1.0, title=None, project=None, opts=None):
     jid = "n_" + uuid.uuid4().hex[:10]
     j = {"id": jid, "text": text, "voice": voice_id, "speed": float(speed or 1), "status": "na fila", "progress": 0,
          "title": title or comandos.plain(text)[:60], "created": time.time(), "project": project}
-    opts = {k: v for k, v in (opts or {}).items() if k in ("limit", "tones", "temperature", "tonica", "natural")}   # testes A/B
+    opts = {k: v for k, v in (opts or {}).items() if k in ("limit", "tones", "temperature", "tonica", "natural", "takes")}   # testes A/B
     if opts:
         j["opts"] = opts
     with LOCK:
@@ -686,8 +686,11 @@ def _run(jid):
                   "out": str(raw), "check": {"whisper": config.WHISPER_BIN, "model": str(config.WHISPER_MODEL)},
                   # padrão escolhido no teste A/B (2026-12-01, versão D): trechos de até 250 letras (menos emendas,
                   # entonação mais ligada) e temperatura 0,5 (fala estável, para documentário sério)
-                  "temperature": o.get("temperature") or v.get("temperature") or 0.5,
-                  "limit": int(o.get("limit") or 250)},
+                  "temperature": o.get("temperature") or v.get("temperature") or 0.6,
+                  "limit": int(o.get("limit") or 250),
+                  # 2026-12-02: 4 versões de cada trecho, fica a de melodia de narrador (começa alta e desce, sem
+                  # saltos) entre as que acertaram o texto — o usuário aprovou ("melhorou") contra o ElevenLabs
+                  "takes": int(o.get("takes") or 4)},
                  lambda x: job_update(jid, progress=0.02 + 0.8 * x))
     job_update(jid, retries=res.get("retries", 0), issues=res.get("issues", []))
     job_update(jid, status="finalizando", progress=0.85)
